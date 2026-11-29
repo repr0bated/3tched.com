@@ -5,6 +5,12 @@ the closed groups and the human principals. `$ROOT` holds every capability the
 sealed catalog declares plus those previously granted (960, listed exactly;
 grant documents reject wildcards). Regenerate the `$ROOT` list after a reseal.
 
+Chat router selection methods require the sealed `cap.software.threetched.*`
+ids (`catalog.selection.set`, `model.binding.read`, `state.read`,
+`router.read` / `router.write`, `selection.set`). Pre-rename
+`tched-router` / `3tched-router` strings remaining in the base document are
+historical orphans until the next grants trim; the UI no longer exercises them.
+
 `control-plane-chatbot.entry.json` is the chatbot's entry: `$ROOT` membership
 and no capabilities of its own. Provisioning keys it by the chatbot's derived
 principal (`derive_principal_id(wireguard_pubkey)`) and writes the result to the

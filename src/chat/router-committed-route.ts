@@ -9,7 +9,7 @@ export interface CommittedCatalogRoute {
   bindingConfirmed: boolean;
 }
 
-const ROUTER_STATE_READ = "cap.software.3tched-router.state.read@v1";
+const ROUTER_STATE_READ = "cap.software.threetched.state.read@v1";
 
 interface ObservedRouterState {
   selected_provider?: string;

@@ -61,14 +61,12 @@ import type { AuthorizeTask, Elevate } from "./elevation";
 import { binaryMethods, type BinaryMethod } from "./threetchedfs-surface";
 
 export const TCHED_ROUTER = "chat_router";
-/** Demo chat path: the sealed chat_router.Chat capability. */
-const ROUTER_CHAT_CAPABILITY = "cap.software.3tched-router.chat@v1";
 
-/** Method → declared capability, from the sealed catalog-binding schema. */
+/** Method → declared capability, from the sealed chat_router schema. */
 export const TCHED_ROUTER_METHODS = {
-  SetSelection: "cap.software.tched-router.selection.set@v1",
-  ResolveCatalogModelBinding: "cap.software.tched-router.model.binding.read@v1",
-  ApplyCatalogModelBinding: "cap.software.tched-router.catalog.selection.set@v1",
+  SetSelection: "cap.software.threetched.selection.set@v1",
+  ResolveCatalogModelBinding: "cap.software.threetched.model.binding.read@v1",
+  ApplyCatalogModelBinding: "cap.software.threetched.catalog.selection.set@v1",
 } as const;
 
 export { CHAT_RESPONSE_CAPS, CHAT_RESPONSE_METHODS };
@@ -360,7 +358,7 @@ export async function connectDoorChatAdapter(
           "chat_router",
           "ListUiSurfaces",
           {},
-          "cap.software.3tched-router.ui-surfaces.read@v1",
+          "cap.software.threetched.ui-surfaces.read@v1",
         );
         const map: Record<string, string> = {};
         for (const entry of result.result.ui_surfaces ?? []) {

@@ -4,8 +4,8 @@
 //! crate; only the chat browser interface is TypeScript/Svelte, delivered
 //! last (spec task 15) against the backend contract defined here.
 //!
-//! Spec: `.kiro/specs/identity-chat-interface/` (requirements-first).
-//! Records: that spec's `records/` directory (baseline, runtime, blockers).
+//! Spec: `.kiro/specs/container-chat/` in this repo (supersedes the
+//! identity-chat-interface records that remain in odbus-verified).
 //!
 //! Core rules carried from the spec:
 //! - All op-dbus access is direct local file I/O on the identity's mounted

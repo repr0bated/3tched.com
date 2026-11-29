@@ -70,15 +70,18 @@ are `errors`, `guard`, `profile`, `validation`, `gate`, `state`, `status`,
 `chain`, and `types`. They move with the container install. The browser
 stays Svelte in this repo. This design does not add a TypeScript server.
 
-The existing `chat-route` binary in `/srv/git/odbus-verified` still binds
-`10.0.0.2:50051`. That bind is the old host placement. This design does
-not keep it and does not edit that binary.
+The Chat_Route in this repo is the headless
+`chat-route --process-pending-turn <UUID>` binary. The old host bind at
+`10.0.0.2:50051` and the ChatLink Node worker path are retired for this
+container: wakes must exec this ELF, not a TypeScript identity-chat worker.
+Host ChatLink leftover wiring (if any) is owned by odbus-verified and is
+out of scope for edits here.
 
 The Chat_Route does not spawn `3tched-fs`. It does not bind a host listener,
 including port 8080. It does not connect to Door_8090 directly. It reaches
-the 3tched base only through the Lungs_Socket. How the rendered spec leaves
-the container for the user's browser is still open. That open question does
-not add a host listener.
+the 3tched base only through the identity-bound 3tchedFS mount. Browser
+assets are staged with the ELF and served on the existing container TLS
+door when the guest-kernel mount verifies.
 
 ### Chat_UI
 

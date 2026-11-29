@@ -63,10 +63,11 @@ export const governanceReferences: GovernanceChapter[] = [
       ["Capability", "Effect", "Principal", "Decision"],
       [
         ["cap.identity.sled.self.read@v1", "obs", "control-plane-chatbot", "keep"],
-        ["cap.software.3tched-router.chat@v1", "other", "control-plane-chatbot", "keep"],
+        ["cap.software.threetched.chat@v1", "other", "control-plane-chatbot", "keep"],
         ["cron.invoke", "mut", "control-plane-chatbot", "delegate"],
         ["elevation.authorize", "mut", "control-plane-chatbot", "delegate"],
         ["workflows.write", "mut", "control-plane-chatbot", "delegate"],
+        ["cap.software.3tched-router.chat@v1", "unmapped", "control-plane-chatbot", "drop"],
         ["cap.software.tched-router.chat@v1", "unmapped", "control-plane-chatbot", "drop"],
         ["chat.control_plane", "unmapped", "control-plane-chatbot", "proposed"],
         ["cap.governance.schema-tag-registry.read@v1", "obs", "control-plane-chatbot", "proposed-add"],

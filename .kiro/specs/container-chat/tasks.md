@@ -4,12 +4,11 @@ Draft only. Do not start these tasks until the owner approves them. Do not
 build, do not move files, and do not deploy from this list. Do not name an
 Incus instance. Do not create a loop device or a per-container disk image.
 
-This plan supersedes `.kiro/specs/identity-chat-interface/tasks.md`. The
-identity-chat spec and `crates/op-chat-interface` stay in
-`/srv/git/odbus-verified` until the owner says this spec is done. The
-container owns runtime chat. Server code is Rust. The browser is the
-Svelte app already in this repo. There is no second TypeScript server and
-no tool registry.
+This plan supersedes `.kiro/specs/identity-chat-interface/tasks.md`.
+`crates/op-chat-interface` now lives in this repository; the container owns
+runtime chat. Server code is Rust. The browser is the Svelte app already
+here. There is no second TypeScript server and no tool registry. Host
+ChatLink/Node-worker retirement remains an odbus-verified change.
 
 Tests, fmt, and Clippy run only after deployment and only when the owner
 asks. A task is not blocked on a property test.

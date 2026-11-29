@@ -1,7 +1,7 @@
 import type { DoorClient } from "../grpc/door";
 
-const ROUTER_READ = "cap.software.tched-router.router.read@v1";
-const CATALOG_BINDING_READ = "cap.software.tched-router.model.binding.read@v1";
+const ROUTER_READ = "cap.software.threetched.router.read@v1";
+const CATALOG_BINDING_READ = "cap.software.threetched.model.binding.read@v1";
 const NATIVE_PROVIDER_REF = /^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/;
 
 export interface ResolvedCatalogBinding {
@@ -95,7 +95,7 @@ export async function applyCatalogModelBinding(
     "chat_router",
     "apply_catalog_model_binding",
     { provider_id: providerId, model_id: modelId },
-    "cap.software.tched-router.catalog.selection.set@v1",
+    "cap.software.threetched.catalog.selection.set@v1",
   );
   const applied = validateCatalogBinding(result, providerId, modelId, inferenceUrlPrefix);
   if (expected && (!sameCatalogModelBinding(expected, applied) || expected.catalogRevision !== applied.catalogRevision)) {
@@ -147,7 +147,7 @@ export function validateDedicatedRoute(
 export async function readDedicatedRoute(client: DoorClient, role: "control_plane" | "accountability", own = client.isBoundOracle) {
   if (own) {
     const { result } = await client.call<{ mode: string; reference: string; model: string; uri: string }>(
-      "chat_router", "get_own_agent_route", {}, "cap.software.tched-router.agent.route.self.read@v1",
+      "chat_router", "get_own_agent_route", {}, "cap.software.threetched.agent.route.self.read@v1",
     );
     return validateDedicatedRoute(result, role);
   }

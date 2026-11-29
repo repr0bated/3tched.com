@@ -917,7 +917,7 @@ describe("connectDoorChatAdapter", () => {
     expect(ticketArgs).toEqual({ plugin: "chat_router", method: "config_patch", args: Value.toJson(patch.request.arguments[0]), password: "fixture-password" });
     expect(ticket.request.pluginId).toBe("elevation");
     expect(ticket.request.capabilityId).toBe("elevation.authorize");
-    expect(patch.request.capabilityId).toBe("cap.software.tched-router.router.write@v1");
+    expect(patch.request.capabilityId).toBe("cap.software.threetched.router.write@v1");
     expect(ticket.meta[OIA1_HEADER]).toBe(config.identity.assertion);
     expect(patch.meta[OIA1_HEADER]).toBe(config.identity.assertion);
     expect(calls.some(call => call.request.methodName === "SetSelection" || call.request.methodName === "config_set")).toBe(false);
@@ -961,7 +961,7 @@ describe("connectDoorChatAdapter", () => {
     expect(elevate).not.toHaveBeenCalled();
     expect(calls.some(call => ["config_get", "config_patch", "authorize_task"].includes(call.request.methodName))).toBe(false);
     const mutation = calls.find(call => call.request.methodName === "apply_own_agent_route")!;
-    expect(mutation.request.capabilityId).toBe("cap.software.tched-router.agent.route.self.write@v1");
+    expect(mutation.request.capabilityId).toBe("cap.software.threetched.agent.route.self.write@v1");
     expect(mutation.meta[OIA1_HEADER]).toBe(config.identity.assertion);
   });
 

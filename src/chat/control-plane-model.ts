@@ -5,7 +5,7 @@ import type { Elevate } from "./elevation";
 import { assertInferenceEndpoint, inferenceEndpointMatches, nativeProfilePath, readDedicatedRoute, readRouterValue, validateDedicatedRoute, verifiedNativeUri } from "./native-routing";
 
 const TCHED_ROUTER = "chat_router";
-const WRITE = "cap.software.tched-router.router.write@v1";
+const WRITE = "cap.software.threetched.router.write@v1";
 export const CONTROL_PLANE_PROVIDER_PATH = "agents.control_plane.model_provider";
 
 export type ControlPlaneModelAccess = "self" | "admin";
@@ -60,7 +60,7 @@ export async function setControlPlaneModel(
       }>(
         TCHED_ROUTER, "apply_own_agent_route",
         { provider_id: selection.providerId, model_id: selection.modelId },
-        "cap.software.tched-router.agent.route.self.write@v1",
+        "cap.software.threetched.agent.route.self.write@v1",
       );
       const applied = validateDedicatedRoute(result, "control_plane");
       if (applied.reference !== reference || applied.modelId !== selection.modelId) {

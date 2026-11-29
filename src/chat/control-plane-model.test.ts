@@ -42,7 +42,7 @@ describe("Control Plane uses the shared catalog model", () => {
     const { client, calls } = fake({ [CONTROL_PLANE_PROVIDER_PATH]: "custom.dynamic_route", [nativePath]: selection.modelId, [nativeUriPath]: nativeUri });
     expect(await currentControlPlaneModel(client, models)).toEqual(selection);
     expect(calls.map((call) => call.args.path)).toEqual([CONTROL_PLANE_PROVIDER_PATH, nativePath, nativeUriPath, nativePath, nativeUriPath, CONTROL_PLANE_PROVIDER_PATH]);
-    expect(calls.every((call) => call.capability === "cap.software.tched-router.router.read@v1")).toBe(true);
+    expect(calls.every((call) => call.capability === "cap.software.threetched.router.read@v1")).toBe(true);
   });
 
   it("keeps an unmapped native selection visible without guessing a catalog provider", async () => {
@@ -79,7 +79,7 @@ describe("Control Plane uses the shared catalog model", () => {
     expect(elevate).toHaveBeenCalledOnce();
     const patch = calls.find((call) => call.method === "config_patch")!;
     expect(patch.args).toEqual(elevate.mock.calls[0][2]);
-    expect(patch.capability).toBe("cap.software.tched-router.router.write@v1");
+    expect(patch.capability).toBe("cap.software.threetched.router.write@v1");
     expect(calls.some((call) => call.method === "SetSelection" || call.method === "config_set")).toBe(false);
   });
 
@@ -117,11 +117,11 @@ describe("Control Plane uses the shared catalog model", () => {
 
   it("requires reconciliation if the mutation response is lost", async () => {
     const { client, call } = beforeChange();
-    call.mockResolvedValueOnce({ result: { can_apply: false } });
-    call.mockResolvedValueOnce({ result: { value: "openai.previous_route" } });
-    call.mockResolvedValueOnce({ result: { value: "previous-model" } });
-    call.mockResolvedValueOnce({ result: { value: nativeUri } });
-    call.mockRejectedValueOnce(new Error("connection lost"));
+    const impl = call.getMockImplementation()!;
+    call.mockImplementation(async (plugin: string, method: string, args: Record<string, unknown>, capability: string) => {
+      if (method === "config_patch") throw new Error("connection lost");
+      return impl(plugin, method, args, capability);
+    });
     await expect(setControlPlaneModel(client, selection, models, async () => {})).rejects.toBeInstanceOf(ControlPlaneMutationUnconfirmedError);
   });
 
@@ -133,33 +133,28 @@ describe("Control Plane uses the shared catalog model", () => {
     expect(calls.every((call) => ["get_own_agent_route_access", "config_get"].includes(call.method))).toBe(true);
   });
 
-  it("uses server-authorized own selection without elevation or client target paths", async () => {
-    const { client, calls } = fake({}, true);
-    const elevate = vi.fn();
+  it("uses the protected administration path because apply_own_agent_route is no longer sealed", async () => {
+    const { client, calls } = beforeChange();
+    const elevate = vi.fn(async () => {});
     await setControlPlaneModel(client, selection, models, elevate);
-    expect(elevate).not.toHaveBeenCalled();
-    expect(calls.at(-1)).toEqual({
-      plugin: "chat_router", method: "apply_own_agent_route",
-      args: { provider_id: selection.providerId, model_id: selection.modelId },
-      capability: "cap.software.tched-router.agent.route.self.write@v1",
+    expect(elevate).toHaveBeenCalledExactlyOnceWith("chat_router", "config_patch", expect.any(Object));
+    expect(calls.some((call) => call.method === "apply_own_agent_route")).toBe(false);
+    expect(calls.at(-1)).toMatchObject({
+      plugin: "chat_router",
+      method: "config_patch",
+      capability: "cap.software.threetched.router.write@v1",
     });
-    expect(calls.some(call => ["config_get", "config_patch", "authorize_task"].includes(call.method))).toBe(false);
   });
 
-  it("never falls back to administration after a scoped denial or mismatched readback", async () => {
-    for (const response of [new Error("permission denied"), { mode: "accountability", reference: models[0].control_plane_profile, model: selection.modelId, uri: nativeUri }]) {
-      const { client, calls, call } = fake({}, true);
-      call.mockResolvedValueOnce({ result: { can_apply: true } });
-      if (response instanceof Error) call.mockRejectedValueOnce(response);
-      else call.mockResolvedValueOnce({ result: response });
-      const elevate = vi.fn();
-      await expect(setControlPlaneModel(client, selection, models, elevate)).rejects.toBeInstanceOf(ControlPlaneMutationUnconfirmedError);
-      expect(elevate).not.toHaveBeenCalled();
-      expect(calls.some(call => call.method === "config_patch")).toBe(false);
-    }
+  it("does not guess a selection when the router refuses the current Control Plane read", async () => {
+    const { client, call } = fake({ [CONTROL_PLANE_PROVIDER_PATH]: "openai.previous_route" });
+    call.mockRejectedValueOnce(new Error("permission denied"));
+    const elevate = vi.fn();
+    await expect(setControlPlaneModel(client, selection, models, elevate)).rejects.toThrow("permission denied");
+    expect(elevate).not.toHaveBeenCalled();
   });
 
-  it("fails closed on unavailable authoritative access instead of guessing from mode", async () => {
+  it("fails closed when the native Control Plane profile cannot be read", async () => {
     const { client, call } = fake();
     call.mockRejectedValueOnce(new Error("access unavailable"));
     const elevate = vi.fn();

@@ -13,12 +13,12 @@ describe("assigned caller's dedicated native route", () => {
   it("reads only the caller-bound empty-input route, without generic config access", async () => {
     const client = bound();
     await expect(readDedicatedRoute(client, "control_plane")).resolves.toEqual({ reference: route.reference, modelId: route.model, uri: route.uri });
-    expect(client.call).toHaveBeenCalledExactlyOnceWith("chat_router", "get_own_agent_route", {}, "cap.software.tched-router.agent.route.self.read@v1");
+    expect(client.call).toHaveBeenCalledExactlyOnceWith("chat_router", "get_own_agent_route", {}, "cap.software.threetched.agent.route.self.read@v1");
   });
   it("uses server-authorized scoped reading even for a non-Oracle credential", async () => {
     const client = { call: vi.fn().mockResolvedValue({ result: route }), isBoundOracle: false } as unknown as DoorClient;
     await expect(readDedicatedRoute(client, "control_plane", true)).resolves.toEqual({ reference: route.reference, modelId: route.model, uri: route.uri });
-    expect(client.call).toHaveBeenCalledExactlyOnceWith("chat_router", "get_own_agent_route", {}, "cap.software.tched-router.agent.route.self.read@v1");
+    expect(client.call).toHaveBeenCalledExactlyOnceWith("chat_router", "get_own_agent_route", {}, "cap.software.threetched.agent.route.self.read@v1");
   });
   it.each([
     { ...route, mode: "accountability" },

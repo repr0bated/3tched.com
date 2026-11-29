@@ -103,15 +103,17 @@ declaration or call receipt. This path is separate from 3tched's model catalog.
   | Operation | Method | Declared capability |
   |---|---|---|
   | Model catalog | `model_registry.list_providers` / `list_models` | `model_registry.read` |
-  | Ordinary model selection | catalog binding apply/resolve | `cap.software.tched-router.catalog.selection.set@v1` / binding read |
+  | Ordinary model selection | `chat_router.apply_catalog_model_binding` / `resolve_catalog_model_binding` | `cap.software.threetched.catalog.selection.set@v1` / `cap.software.threetched.model.binding.read@v1` |
+  | Committed route readback | `chat_router.GetState` | `cap.software.threetched.state.read@v1` |
   | Start conversation | `chat_response.start_conversation` | `chat_response.read` |
   | Human submit | `chat_response.submit_turn` | `chat_response.submit` |
   | Committed reply | `chat_response.get_turn_response` | `chat_response.read` |
-  | Chatbot's own model | `tched_router.apply_own_agent_route` | `cap.software.tched-router.agent.route.self.write@v1` |
+  | Control-plane model (admin) | `chat_router.config_patch` | `cap.software.threetched.router.write@v1` (+ elevation) |
 
-  Argument shapes and capability IDs must match the deployed sealed schemas.
-  A mismatched release makes the bridge refuse the call; the refusal is shown to the
-  operator as-is.
+  Argument shapes and capability IDs must match the deployed sealed schemas
+  (`cap.software.threetched.*`). Pre-rename `tched-router` / `3tched-router`
+  ids are refused. A mismatched release makes the bridge refuse the call; the
+  refusal is shown to the operator as-is.
 - src/svelte/connect.ts resolves identity, in order: injected by the
   host page through window.__3TCHED_CONFIG__; the page's own origin at
   GET /api/identity/self (op-web maps the WireGuard arrival's TCP source
@@ -361,11 +363,18 @@ fragments only; downloads contain supplied plain text; avatars use initials.
 
 ## Container responder handoff (source implementation)
 
-`crates/op-chat-interface` now runs `chat-route --process-pending-turn UUID
---mount /run/mounts/3tchedFS` inside the designated identity container. It binds
-no listener and has no synthetic provider, profile identity fallback, or
-standalone ChatService. The browser retains the generic authenticated door and
-committed `chat_response` conversation contract; it never receives FUSE access.
+`crates/op-chat-interface` is the only chat server path in this repository.
+It runs `chat-route --process-pending-turn UUID --mount /run/mounts/3tchedFS`
+inside the designated identity container. It binds no listener and has no
+synthetic provider, profile identity fallback, Node worker, or standalone
+ChatService / ChatLink client. The Nov 8 TypeScript `apps/identity-chat`
+scaffold never lived in this tree; the host-side ChatLink Node worker (if
+still configured) lives only in `repr0bated/odbus-verified`
+(`crates/op-grpc-bridge/src/chat_link.rs` + `IDENTITY_CHAT_WORKERS_FILE`) and
+must be retired there so wakes exec this Rust binary instead.
+
+The browser retains the generic authenticated door and committed
+`chat_response` conversation contract; it never receives FUSE access.
 
 The base captures the asking session's selected mode/project/namespace and
 native model route at submit, commits the human turn, then publishes a
