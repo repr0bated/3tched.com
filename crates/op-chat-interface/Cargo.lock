@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "_3tched-fs"
 version = "0.1.0"
-source = "git+https://github.com/repr0bated/odbus-verified.git?rev=a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae#a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae"
+source = "git+https://github.com/repr0bated/odbus-verified.git?rev=b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe#b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1324,6 +1324,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keccak"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653"
+dependencies = [
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1620,7 +1629,7 @@ dependencies = [
 [[package]]
 name = "op-core"
 version = "0.1.0"
-source = "git+https://github.com/repr0bated/odbus-verified.git?rev=a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae#a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae"
+source = "git+https://github.com/repr0bated/odbus-verified.git?rev=b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe#b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1639,7 +1648,7 @@ dependencies = [
 [[package]]
 name = "op-state-store"
 version = "0.1.0"
-source = "git+https://github.com/repr0bated/odbus-verified.git?rev=a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae#a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae"
+source = "git+https://github.com/repr0bated/odbus-verified.git?rev=b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe#b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1657,6 +1666,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha3",
  "simd-json",
  "thiserror 1.0.69",
  "tokio",
@@ -2285,6 +2295,16 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "sha3"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
+dependencies = [
+ "digest 0.10.7",
+ "keccak",
 ]
 
 [[package]]

@@ -20,5 +20,5 @@ uuid = { version = "=1.24.0", features = ["v4", "v7", "serde"] }
 chrono = { version = "=0.4.45", features = ["serde"] }
 tracing = "=0.1.44"
 # Canonical pinned FUSE client: no second filesystem protocol or adjacent checkout.
-_3tched-fs = { git = "https://github.com/repr0bated/odbus-verified.git", rev = "a3f590d99614c05a9f0dbbfb8f7497cd2e1646ae" }
+_3tched-fs = { git = "https://github.com/repr0bated/odbus-verified.git", rev = "b443dc701bb63d8a0ab6c1a85fa8d3edb46eb7fe" }
 
