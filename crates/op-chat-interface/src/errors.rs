@@ -74,7 +74,11 @@ impl TypedError {
 
 impl std::fmt::Display for TypedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.kind, self.failing_item)
+        write!(f, "{:?}: {}", self.kind, self.failing_item)?;
+        if let Some(detail) = &self.detail {
+            write!(f, " ({detail})")?;
+        }
+        Ok(())
     }
 }
 impl std::error::Error for TypedError {}
