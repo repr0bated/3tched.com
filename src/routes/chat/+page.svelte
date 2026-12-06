@@ -8,8 +8,6 @@
   import SpecRenderer from "../../svelte/SpecRenderer.svelte";
   import { CHAT_MODES } from "../../chat/chat-mode";
 
-  export const ssr = false;
-
   const adapter = createLocalChatAdapter(300);
 
   let currentMode = $state("personal");
@@ -58,8 +56,8 @@
     <h1>3tched Chat</h1>
     <p class="demo-subtitle">Local preview · simulated responses</p>
     <div class="mode-selector">
-      <label>Mode:</label>
-      <select bind:value={currentMode} onchange={() => setMode(currentMode)}>
+      <label for="chat-mode">Mode:</label>
+      <select id="chat-mode" bind:value={currentMode} onchange={() => setMode(currentMode)}>
         {#each CHAT_MODES as m}
           <option value={m.id}>{m.label}</option>
         {/each}

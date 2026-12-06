@@ -69,7 +69,7 @@
     "vitest": "^4.1.11"
   },
   "engines": {
-    "node": ">=22.22.2"
+    "node": ">=22.22.2 <23"
   },
   "description": "3tched SvelteKit chat: inline Json Render UI wired to the OP-DBUS :8090 door",
   "bin": {
