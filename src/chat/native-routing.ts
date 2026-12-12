@@ -1,167 +1,139 @@
 import type { DoorClient } from "../grpc/door";
+import type { ChatMode } from "./chat-mode";
 
-const ROUTER_READ = "cap.software.threetched.router.read@v1";
-const CATALOG_BINDING_READ = "cap.software.threetched.model.binding.read@v1";
-const NATIVE_PROVIDER_REF = /^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/;
+/** Sealed threetched picker. Capabilities stay until the plugin is resealed. */
+export const PICKER_PLUGIN = "threetched";
+export const PICKER_READ = "cap.software.threetched.picker.read@v1";
+export const PICKER_SELECT = "cap.software.threetched.picker.select@v1";
 
-export interface ResolvedCatalogBinding {
-  providerId: string;
-  modelId: string;
-  reference: string;
+const PROFILE_REF = /^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/;
+
+export interface PickerMode {
+  id: ChatMode;
+  label: string;
+}
+
+export interface PickerProvider {
+  ref: string;
+  label: string;
+  models: string[];
+}
+
+export interface PickerOptions {
+  modes: PickerMode[];
+  providers: PickerProvider[];
+}
+
+export interface PickerChoice {
+  mode: ChatMode;
+  provider: string;
   model: string;
-  uri: string;
-  oauth: boolean;
-  catalogRevision: number;
 }
 
-export function nativeProfilePath(reference: string, field: "model" | "uri"): string {
-  if (!NATIVE_PROVIDER_REF.test(reference)) throw new Error("The catalog contains an invalid native routing binding; expected family.alias.");
-  return `providers.models.${reference}.${field}`;
+export function isChatMode(value: unknown): value is ChatMode {
+  return value === "personal" || value === "project" || value === "control_plane" ||
+    value === "accountability" || value === "notebook_lm" || value === "ui_render";
 }
 
-export async function readRouterValue(client: DoorClient, path: string): Promise<string> {
-  const { result } = await client.call<{ value?: string | null }>("chat_router", "config_get", { path }, ROUTER_READ);
-  if (typeof result.value !== "string" || !result.value.trim()) throw new Error(`The router has no configured value for ${path}.`);
-  return result.value;
+function isProfileRef(value: unknown): value is string {
+  return typeof value === "string" && PROFILE_REF.test(value);
 }
 
-function endpoint(value: unknown, label: string): URL {
-  if (typeof value !== "string" || !value || value.trim() !== value) throw new Error(`${label} must be an explicit credential-free HTTPS URL.`);
-  let url: URL;
-  try { url = new URL(value); } catch { throw new Error(`${label} must be an explicit credential-free HTTPS URL.`); }
-  if (url.protocol !== "https:" || url.username || url.password || value.includes("?") || value.includes("#") || value.includes("\\") || /%(?:2f|5c)/i.test(url.pathname)) {
-    throw new Error(`${label} must be a credential-free HTTPS URL without query, fragment or escaped path separators.`);
+function isModelId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !value.includes("\u0000");
+}
+
+/** Accept only the profiles and model ids the sealed options call returned. */
+export function parsePickerOptions(result: unknown): PickerOptions {
+  if (!result || typeof result !== "object" || Array.isArray(result) || !("modes" in result) || !("providers" in result)) {
+    throw new Error("Picker options are unavailable.");
   }
-  return url;
-}
-
-/** Compare explicit endpoint authority, including a complete path segment boundary. */
-export function assertInferenceEndpoint(uri: unknown, prefix: unknown): void {
-  const allowed = endpoint(prefix, "The model's inference_url_prefix");
-  const actual = endpoint(uri, "The native inference URI");
-  const path = allowed.pathname.replace(/\/+$/, "") || "/";
-  if (actual.origin !== allowed.origin || (path !== "/" && actual.pathname !== path && !actual.pathname.startsWith(`${path}/`))) {
-    throw new Error("The native inference URI does not match the model's inference_url_prefix. Configure the intended subscription endpoint before Apply.");
+  if (!Array.isArray(result.modes) || !Array.isArray(result.providers)) {
+    throw new Error("Picker options are unavailable.");
   }
+  const modes: PickerMode[] = [];
+  const seenModes = new Set<string>();
+  for (const entry of result.modes) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || !("id" in entry) || !("label" in entry)) {
+      throw new Error("Picker options returned an unknown chat mode.");
+    }
+    if (!isChatMode(entry.id) || typeof entry.label !== "string" || seenModes.has(entry.id)) {
+      throw new Error("Picker options returned an unknown chat mode.");
+    }
+    seenModes.add(entry.id);
+    modes.push({ id: entry.id, label: entry.label });
+  }
+  const providers: PickerProvider[] = [];
+  const seenRefs = new Set<string>();
+  for (const entry of result.providers) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || !("ref" in entry) || !("label" in entry) || !("models" in entry)) {
+      throw new Error("Picker options returned an invalid provider profile.");
+    }
+    if (!isProfileRef(entry.ref) || typeof entry.label !== "string" || !Array.isArray(entry.models) || seenRefs.has(entry.ref)) {
+      throw new Error("Picker options returned an invalid provider profile.");
+    }
+    const models: string[] = [];
+    const seenModels = new Set<string>();
+    for (const model of entry.models) {
+      if (!isModelId(model) || seenModels.has(model)) {
+        throw new Error("Picker options returned an invalid model id.");
+      }
+      seenModels.add(model);
+      models.push(model);
+    }
+    seenRefs.add(entry.ref);
+    providers.push({ ref: entry.ref, label: entry.label, models });
+  }
+  return { modes, providers };
 }
 
-export function inferenceEndpointMatches(uri: string, prefix: unknown): boolean {
-  try { assertInferenceEndpoint(uri, prefix); return true; } catch { return false; }
+export function parsePickerChoice(result: unknown, mode: ChatMode): PickerChoice {
+  if (!result || typeof result !== "object" || Array.isArray(result) || !("mode" in result) || !("provider" in result) || !("model" in result)) {
+    throw new Error("Picker selection is unavailable.");
+  }
+  if (result.mode !== mode || !isProfileRef(result.provider) || !isModelId(result.model)) {
+    throw new Error("Picker selection did not match the requested mode.");
+  }
+  return { mode, provider: result.provider, model: result.model };
 }
 
-/** Read only the exact native profile; no family/provider/CP fallback. */
-export async function verifiedNativeUri(client: DoorClient, reference: string, prefix: unknown): Promise<string> {
-  endpoint(prefix, "The model's inference_url_prefix");
-  const uri = await readRouterValue(client, nativeProfilePath(reference, "uri"));
-  assertInferenceEndpoint(uri, prefix);
-  return uri;
+export function choiceInOptions(choice: PickerChoice, options: PickerOptions): boolean {
+  return options.modes.some((mode) => mode.id === choice.mode) &&
+    options.providers.some((provider) => provider.ref === choice.provider && provider.models.includes(choice.model));
 }
 
-/** Resolve one catalog model against the router's current native profile inventory. */
-export async function resolveCatalogModelBinding(
-  client: DoorClient,
-  providerId: string,
-  modelId: string,
-  inferenceUrlPrefix: unknown,
-): Promise<ResolvedCatalogBinding> {
-  const { result } = await client.call<{
-    provider_id?: unknown;
-    model_id?: unknown;
-    reference?: unknown;
-    model?: unknown;
-    uri?: unknown;
-    oauth?: unknown;
-    catalog_revision?: unknown;
-  }>(
-    "chat_router",
-    "resolve_catalog_model_binding",
-    { provider_id: providerId, model_id: modelId },
-    CATALOG_BINDING_READ,
+export async function loadPickerOptions(client: Pick<DoorClient, "call">): Promise<PickerOptions> {
+  const { result } = await client.call(PICKER_PLUGIN, "PickerOptions", {}, PICKER_READ);
+  return parsePickerOptions(result);
+}
+
+export async function loadPickerSelection(client: Pick<DoorClient, "call">, mode: ChatMode): Promise<PickerChoice> {
+  if (!isChatMode(mode)) throw new Error("Chat mode must be a door mode id.");
+  const { result } = await client.call(PICKER_PLUGIN, "PickerSelection", { mode }, PICKER_READ);
+  return parsePickerChoice(result, mode);
+}
+
+/**
+ * Commit one profile the latest options list already returned.
+ * Never sends a providers.* path and never invents a profile.
+ */
+export async function commitPickerSelection(
+  client: Pick<DoorClient, "call">,
+  choice: PickerChoice,
+  options: PickerOptions,
+): Promise<PickerChoice> {
+  if (!choiceInOptions(choice, options)) {
+    throw new Error("That profile is not in the picker options.");
+  }
+  const { result } = await client.call(
+    PICKER_PLUGIN,
+    "PickerSelect",
+    { mode: choice.mode, provider: choice.provider, model: choice.model },
+    PICKER_SELECT,
   );
-  return validateCatalogBinding(result, providerId, modelId, inferenceUrlPrefix);
-}
-
-/** Apply only the backend's private ordinary-route binding, with exact preflight readback. */
-export async function applyCatalogModelBinding(
-  client: DoorClient,
-  providerId: string,
-  modelId: string,
-  inferenceUrlPrefix: unknown,
-  expected?: ResolvedCatalogBinding,
-): Promise<ResolvedCatalogBinding> {
-  const { result } = await client.call<{
-    provider_id?: unknown; model_id?: unknown; reference?: unknown; model?: unknown; uri?: unknown; oauth?: unknown; catalog_revision?: unknown;
-  }>(
-    "chat_router",
-    "apply_catalog_model_binding",
-    { provider_id: providerId, model_id: modelId },
-    "cap.software.threetched.catalog.selection.set@v1",
-  );
-  const applied = validateCatalogBinding(result, providerId, modelId, inferenceUrlPrefix);
-  if (expected && (!sameCatalogModelBinding(expected, applied) || expected.catalogRevision !== applied.catalogRevision)) {
-    throw new Error("Change outcome unknown; applied native route differs from its preflight catalog binding. Refresh before retrying.");
+  const committed = parsePickerChoice(result, choice.mode);
+  if (committed.provider !== choice.provider || committed.model !== choice.model || !choiceInOptions(committed, options)) {
+    throw new Error("The picker committed a different profile than the one selected.");
   }
-  return applied;
+  return committed;
 }
-
-function validateCatalogBinding(
-  result: { provider_id?: unknown; model_id?: unknown; reference?: unknown; model?: unknown; uri?: unknown; oauth?: unknown; catalog_revision?: unknown },
-  providerId: string,
-  modelId: string,
-  inferenceUrlPrefix: unknown,
-): ResolvedCatalogBinding {
-  if (result.provider_id !== providerId || result.model_id !== modelId) throw new Error("The router resolved a different catalog provider or model. Refresh models before applying.");
-  if (typeof result.reference !== "string") throw new Error("The router has no exact native profile binding for this catalog model.");
-  nativeProfilePath(result.reference, "model");
-  if (result.model !== modelId) throw new Error("The resolved native profile model differs from the selected catalog model.");
-  if (result.oauth !== undefined && typeof result.oauth !== "boolean") throw new Error("The router returned invalid native authentication metadata.");
-  const oauth = result.oauth === true;
-  if (oauth) {
-    if (!result.reference.startsWith("openai.") || result.uri !== "") throw new Error("The router returned an invalid subscription-native binding.");
-  } else assertInferenceEndpoint(result.uri, inferenceUrlPrefix);
-  if (!Number.isSafeInteger(result.catalog_revision) || (result.catalog_revision as number) < 0) throw new Error("The router returned an invalid catalog revision for the native binding.");
-  return { providerId, modelId, reference: result.reference, model: result.model, uri: result.uri as string, oauth, catalogRevision: result.catalog_revision as number };
-}
-
-/** Compare binding identity and endpoint while allowing unrelated catalog rows to refresh. */
-export function sameCatalogModelBinding(left: ResolvedCatalogBinding, right: ResolvedCatalogBinding): boolean {
-  return left.providerId === right.providerId &&
-    left.modelId === right.modelId &&
-    left.reference === right.reference &&
-    left.model === right.model &&
-    left.uri === right.uri && left.oauth === right.oauth;
-}
-
-export function validateDedicatedRoute(
-  result: { mode?: unknown; reference?: unknown; model?: unknown; uri?: unknown },
-  role: "control_plane" | "accountability",
-) {
-  if (result.mode !== role) throw new Error("The door returned a different dedicated agent mode. Refresh again.");
-  if (typeof result.reference !== "string") throw new Error("The dedicated agent has no configured native profile.");
-  nativeProfilePath(result.reference, "model");
-  if (typeof result.model !== "string" || !result.model.trim() || result.model.trim() !== result.model) throw new Error("The dedicated agent has no configured model.");
-  endpoint(result.uri, "The native inference URI");
-  return { reference: result.reference, modelId: result.model, uri: result.uri as string };
-}
-
-export async function readDedicatedRoute(client: DoorClient, role: "control_plane" | "accountability", own = client.isBoundOracle) {
-  if (own) {
-    const { result } = await client.call<{ mode: string; reference: string; model: string; uri: string }>(
-      "chat_router", "get_own_agent_route", {}, "cap.software.threetched.agent.route.self.read@v1",
-    );
-    return validateDedicatedRoute(result, role);
-  }
-  const path = `agents.${role}.model_provider`;
-  const reference = await readRouterValue(client, path);
-  const [modelId, uri] = await Promise.all([
-    readRouterValue(client, nativeProfilePath(reference, "model")),
-    readRouterValue(client, nativeProfilePath(reference, "uri")),
-  ]);
-  const [confirmedModel, confirmedUri] = await Promise.all([
-    readRouterValue(client, nativeProfilePath(reference, "model")),
-    readRouterValue(client, nativeProfilePath(reference, "uri")),
-  ]);
-  if (await readRouterValue(client, path) !== reference || confirmedModel !== modelId || confirmedUri !== uri) throw new Error(`The ${role === "control_plane" ? "Control Plane" : "Accountability"} selection changed while reading. Refresh again.`);
-  return { reference, modelId, uri };
-}
-

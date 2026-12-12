@@ -56,6 +56,8 @@ export interface ChatRequest {
   history: ChatMessage[];
   route: RouteSelection;
   mode?: ChatMode;
+  /** Hyphenated UUID for this conversation. Later sends in the same conversation reuse it. */
+  id?: string;
   /** Facts the NotebookLM prompt asks the chatbot to render. */
   notebook?: NotebookDetail | null;
   /** Promoted catalog compositions the normal modes compose from. */

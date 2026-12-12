@@ -18,9 +18,9 @@
 <button
   onclick={() =>
     void elevation
-      .elevate("chat_router", "config_set", {
-        path: "agents.control_plane.model_provider",
-        value: "openai.old",
+      .elevate("example", "run", {
+        path: "demo",
+        value: "kept",
       })
       .then(mutate)
       .catch(() => undefined)}>Start protected task</button

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import GalleryPanel from "../svelte/GalleryPanel.svelte";
+import SpecRenderer from "../svelte/SpecRenderer.svelte";
 import { act, cleanup, fireEvent, render, screen } from "../test/native";
 import type { Candidate, CatalogEntry, Suggestion, UiGallery } from "./ui-gallery";
 
@@ -40,7 +41,7 @@ function fixture(canPromote = false, canRetire = false) {
     retireCatalogEntry: vi.fn(async () => ({ ...entry, status: "retired" as const })),
     activeCatalog: vi.fn(async () => [entry]),
   };
-  return { gallery, onShow: vi.fn(), elevate: vi.fn(async () => undefined) };
+  return { gallery, Preview: SpecRenderer, onShow: vi.fn(), elevate: vi.fn(async () => undefined) };
 }
 
 afterEach(cleanup);

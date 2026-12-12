@@ -11,3 +11,9 @@ This project uses the published `@json-render/core` and `@json-render/react`
 packages. Json Render is distributed by Vercel under the Apache License 2.0.
 The included LICENSE preserves that applicable license text. No Json Render
 package internals were copied into this repository.
+
+The private container UI and the offline comic preview are adapted from
+Subsidiary (`repr0bated/subsidiary`, `ui/`), Copyright 2026 Jeremy Hobson,
+Apache License 2.0. Their Bangers and Comic Neue fonts are distributed
+under the SIL Open Font License 1.1; the font notices are included at
+`assets/licenses/comic-fonts.txt` in the built site.

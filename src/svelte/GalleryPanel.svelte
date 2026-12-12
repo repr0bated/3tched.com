@@ -9,14 +9,16 @@
     UiGallery,
   } from "../chat/ui-gallery";
   import type { Elevate } from "../chat/elevation";
-  import SpecRenderer from "./SpecRenderer.svelte";
+  import type { Component } from "svelte";
   import { reviewLabel, reviewLane } from "../chat/review-lanes";
 
-  let { gallery, view, onShow, elevate }: {
+  let { gallery, view, onShow, elevate, Preview, previewProps }: {
     gallery: UiGallery;
     view: "candidates" | "catalog";
     onShow: (spec: Spec) => void;
     elevate?: Elevate;
+    Preview: Component<{ spec: Spec }>;
+    previewProps?: Record<string, unknown>;
   } = $props();
   let candidates = $state.raw<CandidateSummary[]>([]);
   let entries = $state.raw<CatalogEntrySummary[]>([]);
@@ -183,7 +185,7 @@
           </div>
           {#if reviewed?.suggestion_id === item.suggestion_id}
             <section aria-label="Submitted canvas preview">
-              <SpecRenderer spec={reviewed.spec} />
+              <Preview {...previewProps} spec={reviewed.spec} />
             </section>
             <form class="gallery-promote" onsubmit={(e) => { e.preventDefault(); void action("promote", item.suggestion_id); }}>
               <small>Reviewed content SHA-256: {reviewed.spec_hash}</small>
@@ -206,7 +208,7 @@
           </div>
           {#if reviewed?.suggestion_id === item.suggestion_id}
             <section aria-label="Submitted canvas preview">
-              <SpecRenderer spec={reviewed.spec} />
+              <Preview {...previewProps} spec={reviewed.spec} />
             </section>
             <form class="gallery-promote" onsubmit={(e) => { e.preventDefault(); void action("promote", item.suggestion_id); }}>
               <small>Reviewed content SHA-256: {reviewed.spec_hash}</small>

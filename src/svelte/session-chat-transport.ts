@@ -1,12 +1,25 @@
 import type { ChatTransport, UIMessage } from "ai";
+import { doorChatTransport, type DoorChatTarget } from "../chat/door-chat-http";
 import type { ChatSession } from "./chat-session";
-/** Door replies stay on the session; only the latest user turn is sent. */
-export function sessionChatTransport(current: () => ChatSession): ChatTransport<UIMessage> {
+
+/** Door replies use DefaultChatTransport. Local preview still submits through the session. */
+export function sessionChatTransport(
+  current: () => ChatSession,
+  door?: () => DoorChatTarget | null,
+): ChatTransport<UIMessage> {
+  const http = door
+    ? doorChatTransport(() => {
+        const target = door();
+        if (!target) throw new Error("Choose a chat mode before sending.");
+        return target;
+      })
+    : null;
   return {
-    async sendMessages({ messages }) {
+    async sendMessages(options) {
+      if (http && door?.()) return http.sendMessages(options);
       const session = current();
       const scope = session.scopeKey;
-      const latestUser = messages.findLast((message) => message.role === "user");
+      const latestUser = options.messages.findLast((message) => message.role === "user");
       const text = latestUser ? latestUser.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("") : "";
       if (!text.trim()) throw new Error("The chat message had no text to send.");
       await session.submit(text);
@@ -41,7 +54,8 @@ export function sessionChatTransport(current: () => ChatSession): ChatTransport<
         },
       });
     },
-    async reconnectToStream() {
+    async reconnectToStream(options) {
+      if (http && door?.()) return http.reconnectToStream(options);
       return null;
     },
   };

@@ -1,6 +1,5 @@
 import type { Spec } from "@json-render/core";
 import type { ChatMode } from "./chat-mode";
-import type { DoorClient } from "../grpc/door";
 import type { Elevate } from "./elevation";
 
 /**
@@ -112,7 +111,11 @@ export function candidateTitle(request: string): string {
   return clipBytes(clean || "Untitled canvas", MAX_TITLE_BYTES).trim() || "Untitled canvas";
 }
 
-export function uiGallery(client: DoorClient): UiGallery {
+interface GalleryDoor {
+  call<T>(plugin: string, method: string, args: Record<string, unknown>, capability: string): Promise<{ result: T }>;
+}
+
+export function uiGallery(client: GalleryDoor): UiGallery {
   let cached: { at: number; limit: number; entries: CatalogEntry[] } | null = null;
   const forget = () => {
     cached = null;

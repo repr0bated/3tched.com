@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.surface-*/
+/ai-sdk/surface.json
+/chat-sdk/surface.json
+.env*
+*.pem
+*.key

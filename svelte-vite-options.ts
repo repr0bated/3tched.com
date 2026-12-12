@@ -17,6 +17,9 @@ export const svelteVitePluginOptions = {
 /** SvelteKit 3: kit + svelte plugin options live on `sveltekit()` in vite.config.ts. */
 export const svelteKitVitePluginOptions: Config = {
   ...svelteVitePluginOptions,
+  // Select routes before Kit generates its manifest. The offline /chat and
+  // /preview pages must never shadow the container's component or ship in its bundle.
+  ...(process.env.VITE_CONTAINER_CHAT === "1" ? { files: { routes: "src/container-chat/routes" } } : {}),
   adapter: adapter({
     pages: "dist",
     assets: "dist",

@@ -1,0 +1,30 @@
+{
+  "upstream": {
+    "repository": "https://github.com/repr0bated/subsidiary",
+    "source_commit": "013e09e091b707da2a0f539315ed40410da8e714",
+    "published_commit_with_same_package_tree": "59545f66abcefddc59f33cff81566f8c5db3a756",
+    "license": "Apache-2.0",
+    "copyright": "Copyright 2026 Jeremy Hobson",
+    "path": "web3",
+    "git_tree": "1ab093518ab313dab111e04916c2155084806630"
+  },
+  "delivery": "Independent Foundry source package, outside the website. The Solidity contracts, invariant/unit sources, explicit operator scripts and holder verification scripts are included. No hook, broadcast, demo tenant, account, key or chain state is included. No default deploy or publish action.",
+  "foundry_dependency": {
+    "path": "web3/lib/forge-std",
+    "url": "https://github.com/foundry-rs/forge-std",
+    "tag": "v1.17.0",
+    "commit": "f3dae6e6ee381f25eb6a246f7da9b85c91a68219",
+    "git_mode": "160000",
+    "licenses": [
+      "MIT",
+      "Apache-2.0"
+    ]
+  },
+  "backend": {
+    "repository": "https://github.com/repr0bated/operation-dbus-proto",
+    "inspected_commit": "696219104d2f5db869a2cfe426dcdc64f9ec6da0",
+    "private_record_owner": "crates/op-state-store/src/bin/op-public-record.rs",
+    "contract": "Private record construction, proof verification, disclosure and ledger links stay with op-public-record. record-lib.sh calls that executable (OP_PUBLIC_RECORD override), it does not implement a second hash-chain builder. Anchor/receipt tools use zcall against the identity mount."
+  },
+  "forge_std_registration": "The lockfile is included. Register the URL + mode-160000 gitlink at the pinned commit in an authorized Git operation before dependency initialization. This source copy alone does not register a submodule."
+}

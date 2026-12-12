@@ -83,6 +83,7 @@
     </nav>{/if}
   {#if remote?.gallery && view !== "canvas"}{#key view}<GalleryPanel
         gallery={remote.gallery}
+        Preview={SpecRenderer}
         {view}
         elevate={elevation.elevate}
         onShow={(spec) => {

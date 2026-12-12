@@ -1,0 +1,12 @@
+out/
+cache/
+broadcast/
+logs/
+.logs/
+.ignore/
+docs/
+.gas-snapshot
+lcov.info
+.env*
+*.pem
+*.key

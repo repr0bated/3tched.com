@@ -121,7 +121,7 @@ describe("sealed UI-authoring guide", () => {
   });
 
   it.each([
-    ["wrong plugin", { ...authoringSchema(), plugin_id: "model_registry" }],
+    ["wrong plugin", { ...authoringSchema(), plugin_id: "other_plugin" }],
     ["wrong format", authoringSchema({ format: "other", instructions: "x", documents: [], prompt_document_paths: [] })],
     ["empty document set", authoringSchema({ format: "threetched-ui-authoring-v1", instructions: "x", documents: [], prompt_document_paths: [selectedPath] })],
     ["empty prompt document selection", authoringSchema({ format: "threetched-ui-authoring-v1", instructions: "x", documents: [selectedDocument], prompt_document_paths: [] })],

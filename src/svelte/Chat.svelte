@@ -1,6 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Chat, type UIMessage } from "@ai-sdk/svelte";
+  import type { Spec } from "@json-render/core";
+  import type { DoorChatAdapter } from "../chat/door-chat-adapter";
+  import { doorChatApi, type DoorChatTarget } from "../chat/door-chat-http";
   import { ChatSession, type ChatRuntime, type ThreadMessage } from "./chat-session";
   import { sessionChatTransport } from "./session-chat-transport";
   import ModeStrip from "./ModeStrip.svelte";
@@ -23,9 +26,40 @@
   let shownScope = "";
   let threadError = $state<string | null>(null);
   let thread = $state.raw(untrack(() => session.current));
-  const chat = new Chat({
-    transport: sessionChatTransport(() => session),
+  function doorTarget(): DoorChatTarget | null {
+    const adapter = runtime.adapter;
+    if (adapter.kind !== "remote" || !runtime.context?.mode) return null;
+    if (!("door" in adapter) || typeof adapter.door !== "string") return null;
+    if (!("chatAuthHeaders" in adapter) || typeof adapter.chatAuthHeaders !== "function") return null;
+    // ChatAdapter does not declare the door fields; only the remote adapter has them.
+    const remote = adapter as DoorChatAdapter;
+    return {
+      api: doorChatApi(remote.door),
+      mode: runtime.context.mode,
+      headers: () => remote.chatAuthHeaders(),
+    };
+  }
+
+  const conversations = new Map<string, string>();
+  function conversationId(scope: string) {
+    const known = conversations.get(scope);
+    if (known) return known;
+    const id = crypto.randomUUID();
+    conversations.set(scope, id);
+    return id;
+  }
+
+  class ConversationChat extends Chat<UIMessage> {
+    activeId = "";
+    override get id() {
+      return this.activeId;
+    }
+  }
+
+  const chat = new ConversationChat({
+    transport: sessionChatTransport(() => session, doorTarget),
   });
+  chat.activeId = conversationId(untrack(() => session.scopeKey));
 
   function toUi(message: ThreadMessage): UIMessage {
     return {
@@ -49,6 +83,7 @@
     const apply = () => {
       if (session.scopeKey !== scope || scope === shownScope) return;
       shownScope = scope;
+      chat.activeId = conversationId(scope);
       threadError = session.current.error;
       untrack(() => {
         chat.clearError();
@@ -60,7 +95,9 @@
     return session.subscribe(apply);
   });
 
+  const remote = $derived(runtime.adapter.kind === "remote");
   const ready = $derived(runtime.adapter.kind === "local" || !!runtime.context);
+  const composerError = $derived(remote ? (chat.error?.message ?? threadError) : threadError);
   const busy = $derived(chat.status === "submitted" || chat.status === "streaming");
   const clearLabel = $derived(runtime.adapter.kind === "local" ? "Start over" : "Clear view");
   const statusLabel = $derived(
@@ -68,16 +105,18 @@
       ? "Local preview"
       : (runtime.context?.mode.replaceAll("_", " ") ?? ""),
   );
-  const showsCanvas = $derived(
-    thread.messages.some(
-      (message) => message.canvasSpec || message.canvasSpecs?.length,
-    ),
-  );
 
-  function textOf(message: UIMessage): string {
-    return message.parts
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
-      .join("");
+  function isRenderedSpec(data: unknown): data is Spec {
+    return !!data && typeof data === "object" && !Array.isArray(data) && "root" in data && typeof data.root === "string" && "elements" in data && !!data.elements && typeof data.elements === "object" && !Array.isArray(data.elements);
+  }
+
+  function specsOf(message: UIMessage): Spec[] {
+    const specs: Spec[] = [];
+    for (const part of message.parts) {
+      if (part.type !== "data-spec" || !("data" in part) || !isRenderedSpec(part.data)) continue;
+      specs.push(part.data);
+    }
+    return specs;
   }
 
   async function send() {
@@ -117,14 +156,26 @@
     {/if}
   </div>
   <div class="sc-messages">
-    {#if thread.messages.length === 0 && !busy}
+    {#if (remote ? chat.messages.length : thread.messages.length) === 0 && !busy}
       <div class="sc-empty">
         <h2>Start a conversation</h2>
         <p>Type a message below to begin chatting</p>
       </div>
+    {:else if remote}
+      <div class="sc-thread">
+        {#each chat.messages as message (message.id)}
+          <article class="sc-message" class:sc-message--user={message.role === "user"}>
+            {#each specsOf(message) as spec, index (`${message.id}-spec-${index}`)}
+              <SpecRenderer {spec} />
+            {/each}
+            <p class="sc-message-text">{#each message.parts as part}{#if part.type === "text"}{part.text}{/if}{/each}</p>
+          </article>
+        {/each}
+        {#if busy}<p class="sc-thinking" aria-hidden="true">Thinking…</p>{/if}
+      </div>
     {:else}
       <div class="sc-thread">
-        {#each thread.messages as message, index (message.id)}
+        {#each thread.messages as message (message.id)}
           <article class="sc-message" class:sc-message--user={message.role === "user"}>
             {#if message.role === "user"}
               <p class="sc-message-text">{message.content}</p>
@@ -150,7 +201,7 @@
       void send();
     }}
   >
-    {#if threadError}<p class="sc-error" role="alert">{threadError}</p>{/if}
+    {#if composerError}<p class="sc-error" role="alert">{composerError}</p>{/if}
     <div class="sc-composer">
       <textarea
         id="svelte-chat-message"

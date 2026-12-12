@@ -109,6 +109,7 @@ export class Runtime {
     this.interfaceError = null;
     try {
       const response = await this.adapter.submit({
+        id: crypto.randomUUID(),
         mode: "ui_render",
         route: this.route,
         history: [],

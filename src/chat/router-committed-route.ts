@@ -1,15 +1,14 @@
 import { DoorError, type DoorClient } from "../grpc/door";
 import type { RouteSelection } from "./chat-adapter";
+import { getChatContext } from "./chat-mode";
 import type { CatalogModel, CatalogProvider } from "./model-catalog";
-import { resolveCatalogModelBinding } from "./native-routing";
+import { isChatMode, loadPickerSelection } from "./native-routing";
 
 /** Committed router selection with its binding confirmation. */
 export interface CommittedCatalogRoute {
   selection: RouteSelection;
   bindingConfirmed: boolean;
 }
-
-const ROUTER_STATE_READ = "cap.software.threetched.state.read@v1";
 
 interface ObservedRouterState {
   selected_provider?: string;
@@ -69,50 +68,31 @@ export function mapObservedRouterToCatalog(
 }
 
 /**
- * Read committed router selection through the door (D-Bus-backed CallMethod)
- * before falling back to catalog ordering for the picker UI.
+ * Read the picker selection for the session's current mode.
+ * A profile the options catalog did not return stays unselected.
  */
 export async function loadCommittedCatalogRoute(
   client: DoorClient,
   providers: CatalogProvider[],
   models: CatalogModel[],
 ): Promise<{ selection: RouteSelection; bindingConfirmed: boolean } | null> {
-  let result: { state?: ObservedRouterState };
+  let mode: unknown;
   try {
-    ({ result } = await client.call<{ state?: ObservedRouterState }>(
-      "chat_router",
-      "GetState",
-      {},
-      ROUTER_STATE_READ,
-    ));
+    mode = (await getChatContext(client)).mode;
   } catch (error) {
-    // Catalog access does not grant global router-state access. Keep the
-    // selection unknown and unapplied; selection/chat still require admission.
     if (error instanceof DoorError && error.code === "PERMISSION_DENIED") return null;
     throw error;
   }
-  const selection = mapObservedRouterToCatalog(result.state ?? {}, providers, models);
-  if (!selection) return null;
-
-  const model = models.find(
-    (row) => row.provider_id === selection.providerId && row.model_id === selection.modelId,
-  );
-  if (!model?.inference_url_prefix) {
-    return { selection, bindingConfirmed: false };
-  }
-
+  if (!isChatMode(mode)) return null;
+  let selected;
   try {
-    const binding = await resolveCatalogModelBinding(
-      client,
-      selection.providerId,
-      selection.modelId,
-      model.inference_url_prefix,
-    );
-    return {
-      selection,
-      bindingConfirmed: binding.model === selection.modelId,
-    };
-  } catch {
-    return { selection, bindingConfirmed: false };
+    selected = await loadPickerSelection(client, mode);
+  } catch (error) {
+    if (error instanceof DoorError && error.code === "PERMISSION_DENIED") return null;
+    throw error;
   }
+  const provider = providers.find((entry) => entry.provider_id === selected.provider && entry.configured && entry.enabled);
+  const model = models.find((entry) => entry.provider_id === selected.provider && entry.model_id === selected.model && entry.available);
+  if (!provider || !model) return null;
+  return { selection: { providerId: selected.provider, modelId: selected.model }, bindingConfirmed: true };
 }

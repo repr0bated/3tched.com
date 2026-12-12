@@ -33,6 +33,7 @@ describe.skipIf(!door || !identity)("live door", () => {
     expect(route.providerId).toBe(provider.id);
 
     const response = await adapter.submit({
+      id: crypto.randomUUID(),
       message: "Reply with the single word: ready",
       history: [{ id: "u1", role: "user", content: "Reply with the single word: ready" }],
       route,

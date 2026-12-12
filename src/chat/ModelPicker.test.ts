@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, within } from "../test/native"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatAdapter, RouteSelection } from "./chat-adapter";
 import type { DoorChatAdapter } from "./door-chat-adapter";
-import { ControlPlaneMutationUnconfirmedError } from "./control-plane-model";
 import { createLocalChatAdapter } from "./local-chat-adapter";
 
 const providers = [
@@ -35,20 +34,13 @@ function protectedAdapter(overrides: Partial<DoorChatAdapter> = {}) {
     controlPlane: {
       access: vi.fn().mockResolvedValue("admin"),
       current: vi.fn(async () => current),
-      set: vi.fn(async (selection, elevate) => {
-        // The fixture delegates exact native operation construction to the adapter.
-        await elevate("chat_router", "config_patch", { provider: selection.providerId, model: selection.modelId });
-        await mutate(selection);
+      set: vi.fn(async () => {
+        throw new Error("The owner changes that agent with the threetched CLI.");
       }),
     },
     ...overrides,
   });
   return { adapter, mutate };
-}
-async function startProtectedChange() {
-  await screen.findByText("One / Old");
-  pickTwo();
-  return screen.findByRole("dialog");
 }
 afterEach(cleanup);
 
@@ -179,14 +171,14 @@ describe("the scaffold's catalog model picker", () => {
     expect(screen.getByText(/Current route is not in the shared catalog/)).toBeInTheDocument();
     expectNoApplyButtons();
     pickTwo();
-    const dialog = await screen.findByRole("dialog");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Wanted" })).toBeInTheDocument();
     expect(screen.getByText("Current model").parentElement).toHaveTextContent("custom.native / native-model");
-    expect(adapter.controlPlane.set).toHaveBeenCalledTimes(1);
+    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
     expect(adapter.selectRoute).not.toHaveBeenCalled();
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })));
+    expect(adapter.authorizeTask).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("threetched CLI");
     expect(mutate).not.toHaveBeenCalled();
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("custom.native / native-model");
   });
   it("uses a known provider's catalog model when its current native model is unlisted", async () => {
     const { adapter } = protectedAdapter();
@@ -201,7 +193,7 @@ describe("the scaffold's catalog model picker", () => {
   it.each([
     { current: { providerId: "custom.native", modelId: "native-model" }, label: "custom.native / native-model", provider: "one", model: "old" },
     { current: { providerId: "two", modelId: "native-model" }, label: "Two / native-model", provider: "two", model: "first" },
-  ])("reconciles late catalog arrivals for $current.providerId and keeps the selection applied on Refresh", async ({ current, label, provider, model }) => {
+  ])("reconciles late catalog arrivals for $current.providerId without changing the agent", async ({ current, label, provider, model }) => {
     const { adapter } = protectedAdapter({ providers: providers.map(provider => ({ ...provider, models: [] })) });
     adapter.refreshProviders = vi.fn().mockResolvedValue(providers);
     vi.mocked(adapter.controlPlane.current).mockResolvedValue(current);
@@ -213,14 +205,10 @@ describe("the scaffold's catalog model picker", () => {
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue(model);
     expect(adapter.controlPlane.current).toHaveBeenCalledTimes(2);
     pickTwo();
-    await screen.findByRole("dialog");
-    expect(adapter.controlPlane.set).toHaveBeenCalledExactlyOnceWith(
-      { providerId: "two", modelId: "wanted" },
-      expect.any(Function),
-    );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh models" })));
-    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveValue("two");
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("wanted");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
+    expect(adapter.selectRoute).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("threetched CLI");
     expect(screen.getByText("Current model").parentElement).toHaveTextContent(label);
   });
   it("falls back to a provider with actual models when the initial provider is empty", async () => {
@@ -233,31 +221,30 @@ describe("the scaffold's catalog model picker", () => {
     expectNoApplyButtons();
     expect(adapter.controlPlane.set).not.toHaveBeenCalled();
   });
-  it("routes the shared catalog provider/model through Control Plane task elevation", async () => {
+  it("does not retarget Control Plane selection at the picker or an elevated patch", async () => {
     const { adapter, mutate } = protectedAdapter(); mount(adapter, true);
     await screen.findByText("One / Old");
-    expect(screen.getByRole("status")).toHaveTextContent("already the current Control Plane model");
-    const dialog = await startProtectedChange();
+    expect(screen.getByRole("status")).toHaveTextContent("threetched CLI");
+    await act(async () => { pickTwo(); });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
+    expect(adapter.authorizeTask).not.toHaveBeenCalled();
+    expect(adapter.selectRoute).not.toHaveBeenCalled();
     expect(mutate).not.toHaveBeenCalled();
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByLabelText("Root password"), { target: { value: "test-password" } });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Authorize" })));
-    expect(adapter.authorizeTask).toHaveBeenCalledExactlyOnceWith("chat_router", "config_patch", { provider: "two", model: "wanted" }, "test-password");
-    expect(mutate).toHaveBeenCalledExactlyOnceWith({ providerId: "two", modelId: "wanted" });
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("Two / Wanted");
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("threetched CLI");
+    expect(screen.getByText("Current model").parentElement).toHaveTextContent("One / Old");
   });
-  it("uses authoritative own-model access without a password dialog", async () => {
+  it("does not apply an own-model Control Plane change from this surface", async () => {
     const { adapter, mutate } = protectedAdapter();
     vi.mocked(adapter.controlPlane.access).mockResolvedValue("self");
-    vi.mocked(adapter.controlPlane.set).mockImplementation(async selection => { await mutate(selection); });
     mount(adapter, true);
     await screen.findByText("One / Old");
     await act(async () => { pickTwo(); });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
     expect(adapter.authorizeTask).not.toHaveBeenCalled();
-    expect(mutate).toHaveBeenCalledExactlyOnceWith({ providerId: "two", modelId: "wanted" });
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("Two / Wanted");
+    expect(adapter.selectRoute).not.toHaveBeenCalled();
+    expect(mutate).not.toHaveBeenCalled();
   });
 
   it("does not apply when authoritative access fails", async () => {
@@ -270,64 +257,6 @@ describe("the scaffold's catalog model picker", () => {
     expect(adapter.controlPlane.set).not.toHaveBeenCalled();
     expect(adapter.authorizeTask).not.toHaveBeenCalled();
   });
-  it("keeps an accepted model change unconfirmed until Refresh reads it back", async () => {
-    const { adapter, mutate } = protectedAdapter();
-    vi.mocked(adapter.controlPlane.current)
-      .mockResolvedValueOnce({ providerId: "one", modelId: "old" })
-      .mockRejectedValueOnce(new Error("readback unavailable"))
-      .mockRejectedValueOnce(new Error("still unavailable"))
-      .mockResolvedValueOnce({ providerId: "two", modelId: "wanted" });
-    mount(adapter, true);
-    const dialog = await startProtectedChange();
-    fireEvent.change(within(dialog).getByLabelText("Root password"), { target: { value: "password" } });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Authorize" })));
-    expect(mutate).toHaveBeenCalledExactlyOnceWith({ providerId: "two", modelId: "wanted" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Change sent for Two / Wanted; current model unconfirmed: readback unavailable");
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("Unconfirmed");
-    await act(async () => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "wanted" } });
-    });
-    expect(adapter.controlPlane.set).toHaveBeenCalledTimes(1);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh models" })));
-    expect(screen.getByRole("alert")).toHaveTextContent("current model unconfirmed: still unavailable");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh models" })));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("Two / Wanted");
-    expect(mutate).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "one" } });
-    });
-    expect(adapter.controlPlane.set).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("");
-    await act(async () => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "old" } });
-    });
-    expect(adapter.controlPlane.set).toHaveBeenCalledTimes(2);
-    expect(adapter.controlPlane.set).toHaveBeenLastCalledWith({ providerId: "one", modelId: "old" }, expect.any(Function));
-  });
-  it("blocks repeat mutation after a sent request loses its response until current readback reconciles", async () => {
-    const { adapter, mutate } = protectedAdapter();
-    vi.mocked(adapter.controlPlane.set).mockImplementationOnce(async (selection, elevate) => {
-      await elevate("chat_router", "config_patch", { provider: selection.providerId, model: selection.modelId });
-      throw new ControlPlaneMutationUnconfirmedError(new Error("response lost"));
-    });
-    mount(adapter, true);
-    const dialog = await startProtectedChange();
-    fireEvent.change(within(dialog).getByLabelText("Root password"), { target: { value: "password" } });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Authorize" })));
-    expect(screen.getByRole("alert")).toHaveTextContent("Change outcome unknown for Two / Wanted; current model unconfirmed");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("Could not set");
-    await act(async () => {
-      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "wanted" } });
-    });
-    expect(adapter.controlPlane.set).toHaveBeenCalledTimes(1);
-    expectNoApplyButtons();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh models" })));
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("One / Old");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(mutate).not.toHaveBeenCalled();
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
-  });
   it("refreshes Control Plane choices from the same dynamic catalog without changing the model", async () => {
     const { adapter } = protectedAdapter();
     const refreshed = [{ ...providers[0], models: [...providers[0].models, { id: "fresh", label: "New catalog model", detail: "" }] }, providers[1]];
@@ -338,43 +267,6 @@ describe("the scaffold's catalog model picker", () => {
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("old");
     expect(adapter.controlPlane.set).not.toHaveBeenCalled();
     expect(adapter.selectRoute).not.toHaveBeenCalled();
-  });
-  it("cancels task elevation without performing the protected mutation", async () => {
-    const { adapter, mutate } = protectedAdapter(); mount(adapter, true);
-    const dialog = await startProtectedChange();
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })));
-    expect(mutate).not.toHaveBeenCalled(); expect(adapter.authorizeTask).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("Two / Wanted: Password authorization cancelled");
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("One / Old");
-  });
-  it("rejects a root password without mutation and can cancel the failed task", async () => {
-    const { adapter, mutate } = protectedAdapter(); vi.mocked(adapter.authorizeTask).mockRejectedValue(new Error("password rejected")); mount(adapter, true);
-    const dialog = await startProtectedChange();
-    fireEvent.change(within(dialog).getByLabelText("Root password"), { target: { value: "wrong" } });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Authorize" })));
-    expect(within(dialog).getByRole("status")).toHaveTextContent("password rejected");
-    expect(within(dialog).getByLabelText("Root password")).toHaveValue("");
-    expect(mutate).not.toHaveBeenCalled();
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })));
-    expect(mutate).not.toHaveBeenCalled();
-  });
-  it("does not open sudo after delayed preflight completes in a different mode", async () => {
-    const { adapter, mutate } = protectedAdapter();
-    let finishPreflight!: () => void;
-    vi.mocked(adapter.controlPlane.set).mockImplementationOnce(async (selection, elevate) => {
-      await new Promise<void>(resolve => { finishPreflight = resolve; });
-      await elevate("chat_router", "config_patch", { provider: selection.providerId, model: selection.modelId });
-      await mutate(selection);
-    });
-    mount(adapter, true); await screen.findByText("One / Old");
-    await act(async () => { pickTwo(); });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("Personal context"));
-    await act(async () => finishPreflight());
-    expect(adapter.authorizeTask).not.toHaveBeenCalled();
-    expect(mutate).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("waits for catalog refresh before rereading the Control Plane current selection", async () => {
     const { adapter } = protectedAdapter();
@@ -387,18 +279,6 @@ describe("the scaffold's catalog model picker", () => {
     await act(async () => finishCatalog(providers));
     expect(adapter.controlPlane.current).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Current model").parentElement).toHaveTextContent("One / Old");
-  });
-  it("does not mutate after switching mode during an in-flight sudo authorization", async () => {
-    const { adapter, mutate } = protectedAdapter();
-    let authorize!: () => void;
-    vi.mocked(adapter.authorizeTask).mockImplementation(() => new Promise<void>(resolve => { authorize = resolve; }));
-    mount(adapter, true); const dialog = await startProtectedChange();
-    fireEvent.change(within(dialog).getByLabelText("Root password"), { target: { value: "password" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Authorize" }));
-    await act(async () => fireEvent.click(screen.getByText("Personal context")));
-    await act(async () => authorize());
-    expect(mutate).not.toHaveBeenCalled(); expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("keeps a missing protected surface truthful without falling back to ordinary selection", () => {
     const adapter = remote(); mount(adapter, true);

@@ -1,17 +1,12 @@
-import { readPluginGuide, readUiAuthoringGuide, SelectionGuide } from "./plugin-guide";
+import { readUiAuthoringGuide, SelectionGuide } from "./plugin-guide";
 import { readMountedCatalog } from "./mounted-catalog";
 import { readCanvasResponse, validateCanvasSpec } from "../json-render/references/canvas-contract";
-import { catalogPresentationMessage } from "../json-render/references/reference-chat";
 /**
- * ChatAdapter backed by the :8090 door.
+ * ChatAdapter backed by the container door.
  *
- * Every call is one `PluginService/CallMethod`. The provider menu reads the
- * sealed `model_registry`; ordinary selection still uses catalog binding reads.
- * Chat replies come only from committed `chat_response` turns — never from
- * retired `tched_router.Chat` or `json_render.generate_spec`.
- * Method names, argument shapes and capability ids are copied from the live
- * sealed schema (`zcall help`); if a reseal changes them the bridge refuses
- * the call and the refusal is surfaced verbatim.
+ * The provider menu and ordinary selection use the sealed threetched picker.
+ * Chat turns are one POST /api/chat UI message stream. This adapter does not
+ * call chat_router or chat_response.
  */
 import { startKnowledgeFeed, type KnowledgeFeed, type KnowledgePush } from "./knowledge-feed";
 import { doorbellPassword, type DoorbellStatus } from "./doorbell";
@@ -39,37 +34,21 @@ import type {
 } from "./chat-adapter";
 import { DoorClient, DoorError, type DoorConfig } from "../grpc/door";
 import { PluginFeedStore } from "../grpc/plugin-feeds";
+import type { UIMessage } from "ai";
 import { listCatalog, refreshCatalog, type CatalogModel, type CatalogProvider, type RefreshedCatalog } from "./model-catalog";
 import { uiGallery, type UiGallery } from "./ui-gallery";
 import {
   authorizeTask,
-  controlPlaneModelAccess,
   currentControlPlaneModel,
   setControlPlaneModel,
   type ControlPlaneModelAccess,
 } from "./control-plane-model";
-import { applyCatalogModelBinding, resolveCatalogModelBinding, sameCatalogModelBinding } from "./native-routing";
+import { choiceInOptions, commitPickerSelection, loadPickerOptions } from "./native-routing";
 import { loadCommittedCatalogRoute } from "./router-committed-route";
 import type { CommittedCatalogRoute } from "./router-committed-route";
-import {
-  CHAT_RESPONSE_CAPS,
-  CHAT_RESPONSE_METHODS,
-  COMMITTED_REPLY_TIMEOUT_MS,
-  submitAndAwaitCommittedReply,
-} from "./chat-response-client";
+import { collectDoorChatReply, doorChatApi, doorChatTransport } from "./door-chat-http";
 import type { AuthorizeTask, Elevate } from "./elevation";
 import { binaryMethods, type BinaryMethod } from "./threetchedfs-surface";
-
-export const TCHED_ROUTER = "chat_router";
-
-/** Method → declared capability, from the sealed chat_router schema. */
-export const TCHED_ROUTER_METHODS = {
-  SetSelection: "cap.software.threetched.selection.set@v1",
-  ResolveCatalogModelBinding: "cap.software.threetched.model.binding.read@v1",
-  ApplyCatalogModelBinding: "cap.software.threetched.catalog.selection.set@v1",
-} as const;
-
-export { CHAT_RESPONSE_CAPS, CHAT_RESPONSE_METHODS };
 
 function catalogOptions(providers: CatalogProvider[], models: CatalogModel[]): ProviderOption[] {
   const configured = providers.filter((provider) => provider.configured && provider.enabled && provider.provider_id);
@@ -113,6 +92,8 @@ export interface DoorChatAdapter extends ChatAdapter {
   };
   /** Swap the carried credential (OIA1 renewal) without reconnecting. */
   setIdentity(identity: DoorIdentity): void;
+  /** Identity headers for POST /api/chat. */
+  chatAuthHeaders(): Promise<Record<string, string>>;
   /**
    * Follow this session's knowledge pushes: an initial read through the
    * door, then a re-read on every doorbell wake. Returns a stop function.
@@ -172,7 +153,6 @@ export async function connectDoorChatAdapter(
   options: { refreshOnLoad?: boolean | "background" } = {},
 ): Promise<DoorChatAdapter> {
   const client = new DoorClient(config);
-  const providerGuide = new SelectionGuide(() => readPluginGuide(client, "model_registry"));
   const uiAuthoringGuide = new SelectionGuide(() => readUiAuthoringGuide(client));
   const pluginFeeds = new PluginFeedStore(client);
   let identity: DoorIdentity = config.identity;
@@ -208,19 +188,12 @@ export async function connectDoorChatAdapter(
     providers = catalogOptions(catalog.providers, catalog.models);
   }
   let refreshing: Promise<ProviderOption[]> | undefined;
-  let appliedRoute: { selection: RouteSelection; nativeProviderId: string; inferenceUrlPrefix: string; resolvedModel: string; uri: string; oauth: boolean } | null = null;
   let selectionGeneration = 0;
   let contextGeneration = 0;
   let identityGeneration = 0;
-  /** Bridge-minted chat_response conversation; reused until identity/context changes. */
-  let conversationId: string | null = null;
-  const invalidateAppliedRoute = () => {
-    appliedRoute = null;
-    return ++selectionGeneration;
-  };
+  const invalidateAppliedRoute = () => ++selectionGeneration;
   const invalidateConversation = () => {
     cancelChatWaits();
-    conversationId = null;
     contextGeneration += 1;
   };
 
@@ -233,39 +206,13 @@ export async function connectDoorChatAdapter(
   try {
     committed = await loadCommittedCatalogRoute(client, catalog.providers, catalog.models);
   } catch (error) {
-    // A failed audited GetState (including a retired selected model) must not
-    // hide independently admitted catalog choices. Keep the route unconfirmed
-    // and the operation reference visible; do not replay the failed operation.
+    // A failed picker read must not hide options already returned. Keep the
+    // route unconfirmed and do not replay the failed operation.
     const detail = error instanceof DoorError ? error.statusDetail ?? error.message : "";
     if (!(error instanceof DoorError) ||
         ["UNAUTHENTICATED", "UNAVAILABLE", "CANCELLED"].includes(error.code) ||
         !/^method_outcome_unknown; operation_id=[0-9a-f-]+(?:;|$)/i.test(detail)) throw error;
     initialRouteError = `The current model could not be confirmed. Choose and apply a model. ${detail}`;
-  }
-  if (committed?.bindingConfirmed) {
-    const model = catalog.models.find(
-      (row) => row.provider_id === committed.selection.providerId && row.model_id === committed.selection.modelId,
-    );
-    if (model?.inference_url_prefix) {
-      try {
-        const binding = await resolveCatalogModelBinding(
-          client,
-          committed.selection.providerId,
-          committed.selection.modelId,
-          model.inference_url_prefix,
-        );
-        appliedRoute = {
-          selection: committed.selection,
-          nativeProviderId: binding.reference,
-          inferenceUrlPrefix: model.inference_url_prefix,
-          resolvedModel: binding.model,
-          uri: binding.uri,
-          oauth: binding.oauth,
-        };
-      } catch {
-        appliedRoute = null;
-      }
-    }
   }
 
   const binaryPins = new WeakMap<BinaryMethod, string>();
@@ -274,7 +221,8 @@ export async function connectDoorChatAdapter(
     door: client.url,
     pluginFeeds,
     committedRoute: committed?.selection ?? null,
-    routeInitiallyApplied: Boolean(committed?.bindingConfirmed && appliedRoute),
+    routeInitiallyApplied: Boolean(committed?.bindingConfirmed),
+    chatAuthHeaders: () => client.authHeaders(),
     initialRouteError,
     get catalogError() { return catalog.refreshError; },
     get catalogRefreshOnMount() { return refreshOnMount; },
@@ -305,7 +253,6 @@ export async function connectDoorChatAdapter(
       // Consume the startup request even on failure/unknown outcome. A remount
       // must not replay a refresh; explicit refreshes still share one promise.
       refreshOnMount = false;
-      providerGuide.reset();
       uiAuthoringGuide.reset();
       if (!refreshing) {
         const generation = identityGeneration;
@@ -316,7 +263,6 @@ export async function connectDoorChatAdapter(
         };
         refreshing = refreshCatalog(client, assertCurrent).then((next) => {
           assertCurrent();
-          providerGuide.reset();
           uiAuthoringGuide.reset();
           catalog = next;
           providers = catalogOptions(next.providers, next.models);
@@ -328,7 +274,6 @@ export async function connectDoorChatAdapter(
     setIdentity: (next: DoorIdentity) => {
       if (client.isBoundOracle) throw new DoorError("UNAUTHENTICATED", "Reconnect to change a bound identity.");
       identityGeneration += 1;
-      providerGuide.reset();
       uiAuthoringGuide.reset();
       client.setIdentity(next);
       invalidateAppliedRoute();
@@ -354,28 +299,13 @@ export async function connectDoorChatAdapter(
     gallery: uiGallery(client),
     uiSurfaces: {
       async purposes() {
-        const result = await client.call<{ ui_surfaces?: Array<{ path?: unknown; purpose?: unknown }> }>(
-          "chat_router",
-          "ListUiSurfaces",
-          {},
-          "cap.software.threetched.ui-surfaces.read@v1",
-        );
-        const map: Record<string, string> = {};
-        for (const entry of result.result.ui_surfaces ?? []) {
-          if (typeof entry.path === "string" && typeof entry.purpose === "string" && entry.purpose) {
-            map[entry.path] = entry.purpose;
-          }
-        }
-        return map;
+        return {};
       },
     },
     controlPlane: {
-      access: () => controlPlaneModelAccess(client),
-      current: async () => currentControlPlaneModel(client, catalog.models, await controlPlaneModelAccess(client) === "self" || client.isBoundOracle),
-      set: (selection, elevate) => {
-        invalidateAppliedRoute();
-        return setControlPlaneModel(client, selection, catalog.models, elevate);
-      },
+      access: async () => "admin",
+      current: () => currentControlPlaneModel(client, catalog.models),
+      set: (selection, elevate) => setControlPlaneModel(client, selection, catalog.models, elevate),
     },
     authorizeTask: (plugin, method, args, password) => authorizeTask(client, plugin, method, args, password),
     followKnowledge(onKnowledge, onStatus) {
@@ -416,28 +346,30 @@ export async function connectDoorChatAdapter(
 
     async selectRoute(selection: RouteSelection): Promise<RouteSelection> {
       const generation = invalidateAppliedRoute();
-      const context = contextGeneration;
-      const provider = catalog.providers.find(entry => entry.provider_id === selection.providerId && entry.configured && entry.enabled);
-      const model = catalog.models.find(entry => entry.provider_id === selection.providerId && entry.model_id === selection.modelId);
-      if (!provider || !model || !model.available) {
+      const contextAtStart = contextGeneration;
+      const chatContext = await getChatContext(client);
+      if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
+        throw new Error("Model selection context changed before Apply.");
+      }
+      if (chatContext.mode === "control_plane") {
+        throw new Error("The owner changes that agent with the threetched CLI.");
+      }
+      const options = await loadPickerOptions(client);
+      if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
+        throw new Error("Model selection context changed before Apply.");
+      }
+      const choice = { mode: chatContext.mode, provider: selection.providerId, model: selection.modelId };
+      if (!choiceInOptions(choice, options)) {
         throw new Error(`The catalog model ${selection.providerId} / ${selection.modelId} is not available. Refresh models and choose an available model.`);
       }
-      await providerGuide.select(selection.providerId);
-      if (generation !== selectionGeneration || context !== contextGeneration) throw new Error("Model selection context changed before Apply.");
-      const selected = { ...selection };
-      const result = await applyCatalogModelBinding(client, selection.providerId, selection.modelId, model.inference_url_prefix);
-      if (generation !== selectionGeneration || context !== contextGeneration) throw new Error("Model selection context changed before confirmation.");
-      const readback = await resolveCatalogModelBinding(client, selection.providerId, selection.modelId, model.inference_url_prefix);
-      if (generation !== selectionGeneration || context !== contextGeneration) throw new Error("Model selection context changed before confirmation.");
-      if (!sameCatalogModelBinding(result, readback) || result.catalogRevision !== readback.catalogRevision) {
-        throw new Error("Change sent; native route unconfirmed because its catalog binding changed during Apply. Refresh before retrying.");
+      const committed = await commitPickerSelection(client, choice, options);
+      if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
+        throw new Error("Model selection context changed before confirmation.");
       }
-      appliedRoute = { selection: selected, nativeProviderId: result.reference, inferenceUrlPrefix: model.inference_url_prefix!, resolvedModel: result.model, uri: result.uri, oauth: result.oauth };
-      return { ...selected };
+      return { providerId: committed.provider, modelId: committed.model };
     },
 
     async submit(request: ChatRequest): Promise<ChatResponse> {
-
       const generation = selectionGeneration;
       const context = contextGeneration;
       const waitController = new AbortController();
@@ -445,31 +377,46 @@ export async function connectDoorChatAdapter(
       if (config.signal?.aborted) waitController.abort();
 
       try {
-        // Use the committed chat_response flow: start → submit_turn → wait → get_turn_response
-        const mode: "text" | "application" =
-          request.mode === "ui_render" || request.mode === "accountability" ? "application" : "text";
-        const { conversationId: newConvId, response: chatResp } =
-          await submitAndAwaitCommittedReply(
-            client,
-            conversationId,
-            catalogPresentationMessage(request.message, request.mode),
-            mode,
-            COMMITTED_REPLY_TIMEOUT_MS,
-            { signal: waitController.signal, credential: doorbellCredential },
-          );
-
+        if (!request.mode) throw new Error("Choose a chat mode before sending.");
+        const mode = request.mode;
+        if (!request.id) throw new Error("Chat id must be a hyphenated UUID.");
+        const messages: UIMessage[] = [{
+          id: crypto.randomUUID(),
+          role: "user",
+          parts: [{ type: "text", text: request.message }],
+        }];
+        const transport = doorChatTransport(() => ({
+          api: doorChatApi(client.url),
+          mode,
+          headers: () => client.authHeaders(),
+        }));
+        const stream = await transport.sendMessages({
+          trigger: "submit-message",
+          chatId: request.id,
+          messages,
+          abortSignal: waitController.signal,
+        });
+        const collected = await collectDoorChatReply(stream);
         if (generation !== selectionGeneration || context !== contextGeneration) {
           throw new Error("Chat context changed while the reply was generated; outcome may have completed. Do not retry automatically.");
         }
-        if (newConvId) {
-          conversationId = newConvId;
+        responseSequence += 1;
+        const text = collected.text.trim();
+        let canvasSpec;
+        if (collected.spec) {
+          try { canvasSpec = validateCanvasSpec(collected.spec); } catch { canvasSpec = undefined; }
         }
-
-        if (chatResp.canvasSpec) return chatResp;
-        const presented = replyPresentation(chatResp.message.content);
+        if (canvasSpec) {
+          return {
+            message: { id: `door-${responseSequence}`, role: "agent", content: text || "Rendered interface." },
+            canvasSpec,
+            historyEligible: true,
+          };
+        }
+        const presented = replyPresentation(text);
         return {
-          ...chatResp,
-          message: { ...chatResp.message, content: presented.content || chatResp.message.content },
+          message: { id: `door-${responseSequence}`, role: "agent", content: presented.content || text || "The chatbot returned an empty reply." },
+          historyEligible: true,
           ...(presented.canvasSpec ? { canvasSpec: presented.canvasSpec } : {}),
           ...(presented.canvasSpecs ? { canvasSpecs: presented.canvasSpecs } : {}),
         };

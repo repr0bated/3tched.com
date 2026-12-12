@@ -16,7 +16,6 @@
     <h2>Approve this operation?</h2>
     <p>The chatbot cannot approve its own changes. This permission applies once to these exact arguments.</p>
     <p><strong>{$pendingToolApproval.proposal.plugin_id}.{$pendingToolApproval.proposal.method}</strong></p>
-    <p>Capability: {$pendingToolApproval.proposal.required_capability}</p>
     <pre>{JSON.stringify($pendingToolApproval.proposal.arguments, null, 2)}</pre>
     <p>Expires: {$pendingToolApproval.proposal.expires_at}</p>
     <p><small>Digest: {$pendingToolApproval.proposal.digest}</small></p>

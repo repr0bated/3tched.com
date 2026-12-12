@@ -2,18 +2,29 @@ import type { Spec } from "@json-render/core";
 import { legacyOutline } from "../references/legacy-outlines";
 import { registeredComponentPrompt } from "../references/registered-components";
 
+/** Sections the shell may show. No section outside this list is permitted. */
+export const SECTION_ORDER = ['Chat', 'UI Model', 'Control', 'Agent', 'Infrastructure', 'ZeroClaw', 'Settings', 'Blobs', 'Plugins', 'Coming Soon'] as const;
+export type SectionLabel = typeof SECTION_ORDER[number];
+
 export interface NavItem {
   id: string;
   label: string;
   route: string | null;
+  /** Lucide icon name shown beside the label in the menu. */
+  icon?: string;
+  /** Numeric sort position within its section. */
+  order?: number;
   wip?: boolean;
+  /** Shown to the user when wip is true. */
+  wipReason?: string;
   placeholder?: boolean;
   requiredCapability?: string;
 }
 
 export interface NavSection {
   id: string;
-  label: string;
+  /** Must be one of SECTION_ORDER. */
+  label: SectionLabel;
   items: NavItem[];
 }
 
@@ -23,7 +34,8 @@ const item = (label: string, route: string, extra: Partial<NavItem> = {}): NavIt
   route,
   ...extra,
 });
-const wip = (label: string, route: string) => item(label, route, { wip: true });
+const wip = (label: string, route: string, wipReason = 'Work in progress') =>
+  item(label, route, { wip: true, wipReason });
 const soon = (label: string): NavItem => ({
   id: label.toLowerCase().replaceAll(" ", "-"),
   label,
@@ -128,10 +140,10 @@ export function menuPrompt(sections: NavSection[]): string {
   const parameters = sections.map((section) => ({
     id: section.id,
     label: section.label,
-    items: section.items.map(({ label, route, wip, placeholder }) => ({
+    items: section.items.map(({ label, route, wip, wipReason, placeholder }) => ({
       label,
       route,
-      ...(wip ? { wip } : {}),
+      ...(wip ? { wip, ...(wipReason ? { wipReason } : {}) } : {}),
       ...(placeholder ? { placeholder } : {}),
     })),
   }));
@@ -171,6 +183,7 @@ export function menuSpec(sections: Array<{ id: string; label: string; items: Arr
           label: entry.label ?? "",
           route: entry.route ?? null,
           wip: entry.wip ?? null,
+          wipReason: entry.wipReason ?? null,
           placeholder: entry.placeholder ?? null,
         },
       };

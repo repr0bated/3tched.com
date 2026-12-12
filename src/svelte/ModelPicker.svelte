@@ -49,7 +49,7 @@
           "Local"} model</span
       ><small
         >{runtime.chatContext?.mode === "control_plane"
-          ? "identity-scoped model selection"
+          ? "owner sets this agent with the threetched CLI"
           : runtime.adapter.kind === "local"
             ? "offline workspace"
             : runtime.chatContext?.mode === "ui_render"

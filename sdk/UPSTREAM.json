@@ -1,0 +1,24 @@
+{
+  "upstream": {
+    "repository": "https://github.com/repr0bated/subsidiary",
+    "source_commit": "013e09e091b707da2a0f539315ed40410da8e714",
+    "published_commit_with_same_package_tree": "59545f66abcefddc59f33cff81566f8c5db3a756",
+    "license": "Apache-2.0",
+    "copyright": "Copyright 2026 Jeremy Hobson",
+    "path": "sdk",
+    "git_tree": "ce538694cd8b73b455b5956316d9876b82a06f39"
+  },
+  "delivery": "Independent source-only package. The website has no dependency on it. Its own package-lock.json and build scripts define its SDK/compiler versions and generate surface.json; no compiled payload is included.",
+  "backend": {
+    "repository": "https://github.com/repr0bated/operation-dbus-proto",
+    "inspected_commit": "696219104d2f5db869a2cfe426dcdc64f9ec6da0",
+    "schema_and_dispatch": "crates/op-plugins/src/state_plugins/{sdk_cli,ai_sdk,chat_sdk,jev}.rs",
+    "turn": "crates/op-grpc-bridge/src/gateway_chat.rs",
+    "contract": "The bridge runs ai-sdk and chat-sdk commands inside the calling container. It serves chat_sdk.Turn itself. The bridge runs the jev judge, not the private browser. Sealing, installation, grants, selection and provider egress remain backend-owned.",
+    "installed_binary_directory": "/usr/local/libexec/op-dbus/sdk/"
+  },
+  "not_imported": {
+    "surface/mounted.mjs": "Superseded in 8adccc0 by the bridge reply protocol in surface/model.mjs; neither entrypoint imports it.",
+    "historical_backend_node_clis": "The tools/{ai-sdk-cli,chat-sdk-cli,jev-cli,sdk-surface} staging arrangement is not an alternate install path."
+  }
+}

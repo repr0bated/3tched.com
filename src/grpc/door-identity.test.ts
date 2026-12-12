@@ -39,10 +39,10 @@ it("keeps bound canonical calls usable when the optional state feed is unsupport
   })).rejects.toMatchObject({ code: "UNIMPLEMENTED" });
   expect(stream).not.toHaveBeenCalled();
   expect(nextIdentity).not.toHaveBeenCalled();
-  await expect(client.call("model_registry", "list_providers", {}, "model_registry.read")).resolves.toMatchObject({ result: { providers: [] } });
+  await expect(client.call("threetched", "PickerOptions", {}, "cap.software.threetched.picker.read@v1")).resolves.toMatchObject({ result: { providers: [] } });
   expect(method).toHaveBeenCalledTimes(1);
   expect(nextIdentity).toHaveBeenCalledTimes(1);
-  expect(method.mock.calls[0][1]?.meta).toEqual({ [OIA1_HEADER]: "TkVX", "x-opdbus-capability": "model_registry.read" });
+  expect(method.mock.calls[0][1]?.meta).toEqual({ [OIA1_HEADER]: "TkVX", "x-opdbus-capability": "cap.software.threetched.picker.read@v1" });
 });
 
 describe("server-owned session credential pickup", () => {

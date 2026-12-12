@@ -30,6 +30,6 @@
       event.preventDefault();
       navigation.navigate(route);
     }}
-    >{props.label}{#if props.wip}<span class="sc-menu-wip">WIP</span>{/if}</a
+    >{props.label}{#if props.wip}<span class="sc-menu-wip" title={props.wipReason ?? undefined}>WIP</span>{/if}</a
   >
 {/if}

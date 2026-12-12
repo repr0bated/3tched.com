@@ -65,7 +65,6 @@ export const STREAM_PLUGIN_IDS = [
   "sess_decl",
   "shared_unix_socket",
   "software",
-  "chat_router",
   "unix_socket",
   "users",
   "web_ui",

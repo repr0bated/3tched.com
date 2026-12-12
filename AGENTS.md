@@ -1,8 +1,8 @@
 # Repository guidance
 
-This is the 3tched chat interface: a SvelteKit + Vite + TypeScript Json Render app
-wired to the OP-DBUS :8090 door. Backend work belongs in
-repr0bated/operation-dbus-proto, not here.
+This repository owns the 3tched website, including the Kiroween-derived container UI.
+Both builds use SvelteKit + Vite + TypeScript + json-render. Backend and ingress
+work belongs in repr0bated/operation-dbus-proto, not here.
 
 - Use only Svelte/SvelteKit, Vite and json-render's Svelte renderer for this
   application's UI, for every user and chat mode. Every visible element must
@@ -32,22 +32,27 @@ repr0bated/operation-dbus-proto, not here.
   mounting/unmounting the React tree internally, and register only that
   Svelte wrapper. No raw React/JSX ever appears in chat-catalog.ts,
   chat-registry.ts, or the schemas they expose.
-- One door. All network code lives in src/grpc/door.ts and goes through
-  operation.v1.PluginService/CallMethod with a declared capability. Do not add
-  a second transport, a parallel frontend backend, per-plugin generated stubs,
-  or any direct HTTP to op-web for chat.
-- One credential. A request carries exactly one of OIA1 or SID1 as binary
-  metadata. The UI never mints, derives, or persists a credential; the retired
-  pairing flow (/pair, paircode) must not come back.
+- **Container build:** `npm run build:container` (`VITE_CONTAINER_CHAT=1`) emits
+  `dist/` for the private door. The first page, chat, preview and gallery belong
+  to the container selected at login. Its WireGuard identity is already verified;
+  never select a container in the browser or ask it for another credential.
+  Use the page's own origin. The door runs sealed operations through that
+  container's `/run/mounts/3tchedFS`. Chat posts only a conversation UUID, selected
+  mode and latest user UI message to `/api/chat`; the UUID is **not** the container's
+  lifetime session ID. Do not send browser identity headers, cookies or tenant IDs,
+  add a listener, or substitute offline records if the door refuses a request.
+- **Dashboard and CLI:** `npm run build` remains the dashboard, including its
+  explicitly offline previews. Credentialed clients use `src/grpc/door.ts`,
+  `operation.v1.PluginService/CallMethod`, a declared capability and exactly one
+  OIA1 or SID1 credential as binary metadata. Do not introduce a second transport,
+  mint, derive or persist credentials, or restore the retired pairing flow.
 - Errors come from the status channel. Read gRPC status and the envelope's
   MutationError; never branch on a success boolean in a payload.
-- Method names, argument shapes, and capability ids come from the live sealed
-  schema (zcall help chat_response <Method> / model_registry / catalog binding
-  on the host). Do not reconstruct them from Rust source. If a reseal changes
-  them, update src/chat/door-chat-adapter.ts, chat-response-client.ts, and
-  their tests together. Chat replies are committed `chat_response` turns only —
-  never retired `tched_router.Chat` or `json_render.generate_spec`.
-- Keep backend work behind ChatAdapter. The local adapter must stay usable with
+- Method names, argument shapes and capability IDs come from the live sealed
+  schema in the caller's mounted namespace. Do not reconstruct them from Rust
+  source. If a reseal changes the contract, update the affected client and
+  callers together. Do not restore retired routing to answer chat turns.
+- Keep dashboard backend work behind ChatAdapter. The local adapter must stay usable with
   no credentials, service, or network so UI work can proceed offline.
 - Keep src/json-render/catalog/catalog.ts as the complete reference contract.
   Runtime components live in the smaller chatCatalog and typed chatRegistry;

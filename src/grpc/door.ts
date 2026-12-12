@@ -188,9 +188,39 @@ export class DoorClient {
     for (const controller of this.subscriptions) controller.abort();
   }
 
+  /** Identity headers for the container door's HTTP chat, same credential as CallMethod. */
+  async authHeaders(): Promise<Record<string, string>> {
+    if (this.signal?.aborted) throw new DoorError("CANCELLED", "Connection cancelled.");
+    if (this.boundInvalid) throw new DoorError("UNAUTHENTICATED", "Reconnect to renew this identity binding.");
+    try {
+      if (this.boundOracle) {
+        const identity = await this.boundOracle.nextIdentity();
+        if (identity.kind !== "oia1") throw new DoorError("UNAUTHENTICATED", "Bound identity requires an Oracle assertion.");
+        return identityMetadata(identity);
+      }
+      return { ...this.meta };
+    } catch (error) {
+      if (this.boundOracle) this.boundInvalid = true;
+      throw error;
+    }
+  }
+
 
   /** Local transport behavior established by receiver-confirmed bootstrap. */
   get isBoundOracle(): boolean { return this.boundOracle !== undefined; }
+
+  /**
+   * Read the caller's own identity from the sled (Req 6.4).
+   * Uses `get_own_identity` — no session_id argument; the door resolves the
+   * caller from the transport credential. Distinct from `get_identity` which
+   * takes a session_id and looks up any identity by session.
+   */
+  async getOwnIdentity(): Promise<unknown> {
+    const { result } = await this.call<unknown>(
+      "identity_sled", "get_own_identity", {}, "identity_sled.read",
+    );
+    return result;
+  }
 
   /** Read committed SHM on the same lungs transport. Private selectors must
    * carry their exact declared read capability; the receiver admits the scope. */

@@ -3,22 +3,17 @@
   import { getRuntime } from "./runtime.svelte";
   import type { DoorChatAdapter } from "../chat/door-chat-adapter";
   import type { RouteSelection } from "../chat/chat-adapter";
-  import { ControlPlaneMutationUnconfirmedError, type ControlPlaneModelAccess } from "../chat/control-plane-model";
   import {
     catalogDraft,
     selectionLabel,
     sameSelection,
   } from "./model-selection";
-  import { Elevation } from "./elevation.svelte";
-  import SudoPrompt from "./SudoPrompt.svelte";
   import RouteFields from "./RouteFields.svelte";
   const runtime = getRuntime(),
     adapter = runtime.adapter as DoorChatAdapter,
     control = adapter.controlPlane;
-  const elevation = new Elevation(adapter.authorizeTask);
   let alive = true;
   let current = $state.raw<RouteSelection | null>(null),
-    access = $state<ControlPlaneModelAccess | null>(null),
     edited = $state(false),
     selection = $state.raw(untrack(() => runtime.route));
   let loading = $state(!!control),
@@ -29,11 +24,6 @@
     attempt = $state.raw<RouteSelection | null>(null);
   let draft = $derived(
     catalogDraft(runtime.providers, edited ? selection : current, selection),
-  );
-  let valid = $derived(
-    runtime.providers
-      .find((p) => p.id === draft.providerId)
-      ?.models.some((m) => m.id === draft.modelId && m.available !== false) ?? false,
   );
   let currentInCatalog = $derived(
     current &&
@@ -46,13 +36,11 @@
   async function read() {
     if (!control || !alive) return;
     loading = true;
-    access = null;
     error = null;
     try {
-      const [value, admittedAccess] = await Promise.all([control.current(), control.access()]);
+      const [value] = await Promise.all([control.current(), control.access()]);
       if (alive) {
         current = value;
-        access = admittedAccess;
         unconfirmed = false;
         accepted = false;
         attempt = null;
@@ -71,67 +59,19 @@
     void read();
     return () => {
       alive = false;
-      elevation.dispose();
     };
   });
-  async function apply(requested: RouteSelection = draft) {
-    if (!control || !access || pending || unconfirmed || !valid || !alive) return;
-    if (current && sameSelection(current, requested)) return;
-    attempt = requested;
-    pending = true;
-    accepted = false;
-    error = null;
-    try {
-      await control.set(requested, async (...args) => {
-        if (!alive) throw new Error("Model selection context changed.");
-        await elevation.elevate(...args);
-        if (!alive) throw new Error("Model selection context changed.");
-      });
-    } catch (e) {
-      if (alive) {
-        pending = false;
-        unconfirmed = e instanceof ControlPlaneMutationUnconfirmedError;
-        error =
-          e instanceof Error
-            ? e.message
-            : "Control Plane model selection failed.";
-      }
-      return;
-    }
-    if (!alive) return;
-    accepted = true;
-    unconfirmed = true;
-    try {
-      const value = await control.current();
-      if (alive) {
-        current = value;
-        unconfirmed = false;
-        error = sameSelection(value, requested)
-          ? null
-          : "The returned current model differs from the requested provider and model.";
-      }
-    } catch (e) {
-      if (alive)
-        error =
-          e instanceof Error
-            ? e.message
-            : "Current Control Plane model readback failed.";
-    } finally {
-      if (alive) pending = false;
-    }
-  }
-  let queued = false;
   function queueApply(value: RouteSelection) {
     const providerSwitched = value.providerId !== draft.providerId;
     selection = value;
     edited = true;
-    if (providerSwitched) return;
-    if (queued) return;
-    queued = true;
-    void Promise.resolve().then(() => {
-      queued = false;
-      void apply();
-    });
+    const offered = runtime.providers
+      .find((provider) => provider.id === value.providerId)
+      ?.models.some((model) => model.id === value.modelId && model.available !== false) ?? false;
+    if (providerSwitched || !offered) return;
+    if (current && sameSelection(current, value)) return;
+    attempt = value;
+    error = "The owner changes that agent with the threetched CLI.";
   }
 
   async function reload() {
@@ -175,15 +115,7 @@
           ? `${accepted ? "Change sent" : "Change outcome unknown"} for ${label(attempt)}; current model unconfirmed. Refresh before selecting another model.`
           : loading
             ? "Reading the current Control Plane model."
-            : !access
-              ? "Refresh to check this identity's model-change access."
-              : !valid
-                ? "Choose a model from the catalog."
-                : sameSelection(current, draft)
-                  ? "This is already the current Control Plane model."
-                  : access === "self"
-                    ? "This authenticated Control Plane identity can change its own model without a password."
-                    : "Administrative Control Plane model changes require a root password for this task."}
+              : "The owner changes that agent with the threetched CLI."}
   </p>
   {#if error}<p class="route-status route-status--error" role="alert">
       {attempt
@@ -197,12 +129,11 @@
   {#if current && !currentInCatalog && !loading && !unconfirmed}<p
       class="route-status"
     >
-      Current route is not in the shared catalog. Choose a catalog model to
-      change it.
+      Current route is not in the shared catalog. The owner changes that agent
+      with the threetched CLI.
     </p>{/if}
   {#if runtime.catalogError}<p role="alert">
       Model catalog: {runtime.catalogError}
     </p>{/if}
   {#if !runtime.providers.length}<p>No provider is configured.</p>{/if}
 </div>
-<SudoPrompt {elevation} />

@@ -6,6 +6,7 @@ import { schema } from "@json-render/svelte/schema";
 import type { NotebookDetail } from "../../chat/chat-mode";
 import { chatCatalog } from "../catalog/chat-catalog";
 import { dashboardElementSchemas } from "../catalog/dashboard-elements";
+import type { DoorClient } from "../../grpc/door";
 
 /** Generated canvases allow presentation and local UI state, never chat/runtime controls or action bindings. */
 export const canvasCatalog = defineCatalog(schema, {
@@ -236,4 +237,32 @@ export function readCanvasResponse(content: string): { content: string; canvasSp
     ...(canvasSpecs.length > 1 ? { canvasSpecs } : {}),
     ...(registeredNames.length ? { registered: registeredNames } : {}),
   };
+}
+
+/**
+ * Backend spec validation via the sealed `json_render.validate_spec` method (Req 3.4).
+ *
+ * Runs AFTER local `validateCanvasSpec` passes. Calls the backend with the
+ * spec as JSON; the backend checks the runtime catalog schema, element types,
+ * prop contracts, and graph constraints with its full knowledge of the sealed
+ * component set. Returns the spec unchanged on success, throws with the
+ * backend's issue list on failure.
+ *
+ * The local check still runs first — it catches structural problems without a
+ * round-trip and prevents malformed values from reaching the backend.
+ */
+export async function validateSpecWithDoor(spec: Spec, door: DoorClient): Promise<Spec> {
+  const result = await door.call<{
+    valid: boolean;
+    issues: string[];
+    checked_elements: number;
+  }>("json_render", "validate_spec", { spec }, "json_render.read");
+  const body = result.result;
+  if (!body?.valid) {
+    const issues = Array.isArray(body?.issues) && body.issues.length
+      ? body.issues.join("; ")
+      : "spec did not pass catalog validation";
+    throw new Error(`Spec validation failed: ${issues}`);
+  }
+  return spec;
 }

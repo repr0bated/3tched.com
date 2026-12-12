@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:container": "VITE_CONTAINER_CHAT=1 vite build",
     "publish:op-web": "bash scripts/publish-op-web.sh",
     "type-check": "svelte-kit sync && tsc -b --pretty false && svelte-check --tsconfig ./tsconfig.app.json --config ./vite.config.ts",
     "prepare": "svelte-kit sync",

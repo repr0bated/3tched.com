@@ -102,7 +102,7 @@ export async function dispatch(invocation: CliInvocation, session: CliSession, i
         ? await session.selectRoute({ providerId: command.providerId, modelId: command.modelId })
         : session.committedRoute ?? { providerId: "", modelId: "" };
       const message = command.message;
-      const response = await session.submit({ message, history, route, mode: command.mode });
+      const response = await session.submit({ id: crypto.randomUUID(), message, history, route, mode: command.mode });
       const next = [
         ...history,
         { id: `user-${history.length}`, role: "user" as const, content: command.message },

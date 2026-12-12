@@ -636,3 +636,19 @@ export type AppCatalog = typeof appCatalog;
 export const CATALOG_COMPONENTS = appCatalog.componentNames;
 /** Every action name the catalog allows. */
 export const CATALOG_ACTIONS = appCatalog.actionNames;
+
+/**
+ * Catalog prompt for LLM spec generation (Req 1.2, Req 7).
+ *
+ * Returns the full catalog surface as a compact markdown string ready to
+ * prepend to any LLM system prompt before asking for a pagespec. The output
+ * names every component, its description, its props and their types, its
+ * slots, and its events. It also appends the spec format contract so the
+ * model knows how to serialise the result.
+ *
+ * Usage:
+ *   const systemPrompt = uiCatalogPrompt() + "\n\n" + pageInstructions;
+ */
+export function uiCatalogPrompt(): string {
+  return chatCatalog.prompt();
+}

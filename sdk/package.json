@@ -1,0 +1,22 @@
+{
+  "name": "kiroween-sdk",
+  "private": true,
+  "type": "module",
+  "description": "The AI SDK and Chat SDK as identity-run binaries for the ai_sdk and chat_sdk plugins, plus the jev judge.",
+  "scripts": {
+    "surface": "node surface/generate.mjs ai > ai-sdk/surface.json && node surface/generate.mjs chat > chat-sdk/surface.json",
+    "compile:ai": "bun build --compile --target=bun-linux-x64 ai-sdk/index.mjs --outfile dist/ai-sdk",
+    "compile:chat": "bun build --compile --target=bun-linux-x64 chat-sdk/index.mjs --outfile dist/chat-sdk",
+    "compile:jev": "bun build --compile --target=bun-linux-x64 jev/cli.mjs --outfile dist/jev",
+    "build": "npm run surface && npm run compile:ai && npm run compile:chat && npm run compile:jev"
+  },
+  "dependencies": {
+    "ai": "7.0.179",
+    "chat": "4.45.0"
+  },
+  "devDependencies": {
+    "bun": "1.4.5",
+    "typescript": "5.9.3",
+    "typescript-json-schema": "0.68.0"
+  }
+}

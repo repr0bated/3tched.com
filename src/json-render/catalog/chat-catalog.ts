@@ -80,10 +80,11 @@ export const chatCatalog = defineCatalog(schema, {
         label: z.string(),
         route: z.string().nullable(),
         wip: z.boolean().nullable(),
+        wipReason: z.string().nullable(),
         placeholder: z.boolean().nullable(),
       }),
       slots: [],
-      description: "One link in a menu pulldown that navigates to route. Marks the current page itself; wip items carry a WIP marker; placeholder items (route null) are shown disabled and do not navigate.",
+      description: "One link in a menu pulldown that navigates to route. Marks the current page itself; wip items show wipReason when hovered; placeholder items (route null) are shown disabled and do not navigate.",
     },
     generatedRegion: {
       props: z.object({

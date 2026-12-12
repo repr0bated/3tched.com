@@ -74,6 +74,7 @@ export class ChatSession {
   private disposed = false;
   private dispatchGeneration = 0;
   private dispatchKey: string | null = null;
+  private conversationIds = new Map<string, string>();
 
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -140,6 +141,14 @@ export class ChatSession {
     };
   }
 
+  private conversationId(scope: string) {
+    const known = this.conversationIds.get(scope);
+    if (known) return known;
+    const id = crypto.randomUUID();
+    this.conversationIds.set(scope, id);
+    return id;
+  }
+
   async submit(text = this.current.draft) {
     const runtime = this.runtime;
     const message = text.trim();
@@ -204,6 +213,7 @@ export class ChatSession {
       if (catalog?.length) adoptPromotedEntries(catalog, validateCanvasSpec);
       if (!readyToDispatch()) return;
       const response = await adapter.submit({
+        id: this.conversationId(scopeKey),
         message,
         history,
         route,
@@ -305,6 +315,7 @@ export class ChatSession {
         : undefined;
     requireCurrent();
     const response = await runtime.adapter.submit({
+      id: crypto.randomUUID(),
       message: prompt,
       history: [],
       route: { ...runtime.route },
