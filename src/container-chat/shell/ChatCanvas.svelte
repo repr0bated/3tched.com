@@ -1,14 +1,29 @@
+<script lang="ts" module>
+  import { defineCatalog } from '@json-render/core';
+  import { defineRegistry, JsonUIProvider, Renderer, schema } from '@json-render/svelte';
+  import { z } from 'zod';
+  import GalleryControls from './GalleryControls.svelte';
+
+  // Never expose publication controls to model-authored canvas elements.
+  const hostCatalog = defineCatalog(schema, { components: {
+    GalleryControls: {
+      props: z.strictObject({ view: z.enum(['candidates', 'catalog']) }),
+      description: 'Review private candidates and manage shared catalog entries.'
+    }
+  }, actions: {} });
+  const { registry } = defineRegistry(hostCatalog, { components: { GalleryControls } });
+</script>
+
 <script lang="ts">
   // The private canvas, floating conversation and model picker share one mounted session.
   import Canvas from '../canvas/Canvas.svelte';
   import ChatPanel from '../app/ChatPanel.svelte';
-  import { galleryFor } from '../app/gallery';
-  import GalleryPanel from '../../svelte/GalleryPanel.svelte';
+  import { galleryFor, setGallery, type Gallery } from '../app/gallery';
+  import { comicComponents } from '../canvas/registry';
   import ChatDock, { type DockSize } from './ChatDock.svelte';
   import TopBar from './TopBar.svelte';
   import ModelModePicker from './ModelModePicker.svelte';
   import { builtInSkeleton, splitSpec, type Slot } from './skeleton';
-  import type { ChatMode } from '../../chat/chat-mode';
   import type { Session } from '../app/session';
   import { toStateTree } from '../state/reducer';
   import type { Spec } from '@json-render/svelte';
@@ -16,7 +31,7 @@
   let spec = $state<Spec | null>(null);
   // Gallery mutations happen once on a completed render, never on a partial patch.
   let galleryRevision = $state(0);
-  let saveError = $state.raw<{ gallery: ReturnType<typeof galleryFor>; message: string }>();
+  let saveStatus = $state.raw<{ gallery: Gallery; message: string; error?: boolean }>();
   let galleryView = $state<'candidates' | 'catalog'>('candidates');
   const catalog = $derived(session?.catalog);
   const components = $derived($catalog?.components);
@@ -33,16 +48,28 @@
   const skeleton = builtInSkeleton;
   let navHeight = $state(0);
   let topHeight = $state(0);
-  async function saveRendering(next: Spec, mode: ChatMode) {
+  const available = $derived(new Set(components?.map(c => c.name)));
+  function canPreview(view: Spec) {
+    return Object.values(view.elements).every(el => available.has(el.type) && Object.hasOwn(comicComponents, el.type));
+  }
+  setGallery(() => ({
+    api: galleryApi!, components: components!, feeds, canPreview,
+    show: (shown) => { spec = shown; }
+  }));
+  async function saveRendering(next: Spec) {
     const gallery = galleryApi;
     if (!gallery) return;
-    saveError = undefined;
+    saveStatus = { gallery, message: 'Saving private candidate…' };
     try {
-      await gallery.saveCandidate({ spec: next, title: next.root, mode });
-      if (gallery === galleryApi) galleryRevision += 1;
+      if (!canPreview(next)) throw new Error('The reply used an unavailable component. Ask for a view using the current canvas catalog.');
+      const saved = await gallery.saveCandidate(next);
+      if (gallery === galleryApi) {
+        saveStatus = { gallery, message: `Saved “${saved.name}” to your private candidates.` };
+        galleryRevision += 1;
+      }
     } catch (reason) {
       if (gallery === galleryApi) {
-        saveError = { gallery, message: reason instanceof Error ? reason.message : 'The rendering could not be saved.' };
+        saveStatus = { gallery, error: true, message: reason instanceof Error ? reason.message : 'The rendering could not be saved.' };
       }
     }
   }
@@ -88,15 +115,17 @@
           <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>
         </nav>
         {#if views.canvas}<Canvas spec={views.canvas} {components} {feeds} />{/if}
-        {#if saveError?.gallery === galleryApi}<p role="alert">{saveError.message}</p>{/if}
-        {#key `${galleryView}:${galleryRevision}`}
-          <GalleryPanel
-            gallery={galleryApi}
-            view={galleryView}
-            Preview={Canvas}
-            previewProps={{ components, feeds }}
-            onShow={(shown) => (spec = shown)}
-          />
+        {#if saveStatus?.gallery === galleryApi}
+          <p class="panel" role={saveStatus.error ? 'alert' : 'status'}>{saveStatus.message}</p>
+        {/if}
+        {#key galleryApi}
+          {#key `${galleryView}:${galleryRevision}`}
+            <JsonUIProvider>
+              <Renderer {registry} spec={{ root: 'gallery', elements: {
+                gallery: { type: 'GalleryControls', props: { view: galleryView } }
+              } }} />
+            </JsonUIProvider>
+          {/key}
         {/key}
       {:else if $catalog?.error}
         <p role="alert">Canvas and gallery unavailable: {$catalog.error}</p>
