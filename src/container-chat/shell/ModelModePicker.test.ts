@@ -45,7 +45,6 @@ it('keeps chat and the pinned picker mounted through a slow, refused catalog and
             return { outcome: 'completed', result: { components: [{ name: 'Text', props_schema: { type: 'object' } }] } };
           case 'get_context': return { outcome: 'completed', result: { mode: 'personal', allowed_modes: ['personal'] } };
           case 'PickerOptions': return { outcome: 'completed', result: { modes: [{ id: 'personal', label: 'Personal' }], providers: [] } };
-          case 'get_gallery_access': return { outcome: 'completed', result: { can_promote: false, can_retire: false } };
           case 'list_candidates': return { outcome: 'completed', result: { candidates: [], total: 0 } };
           default: throw new Error(`Unexpected call: ${method}`);
         }
@@ -107,7 +106,11 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
           if (++discovery === 1) throw new Error('Providers offline');
           return { outcome: 'completed', result: {
             modes: [{ id: 'personal', label: 'Personal' }],
-            providers: [{ ref: chosen.provider, label: 'Profile', models: [chosen.model] }]
+            providers: [
+              { ref: 'family.other', label: 'Other profile', models: ['other-model'] },
+              { ref: chosen.provider, label: 'Profile', models: [chosen.model] },
+              { ref: 'custom.salad_personal', label: 'custom.salad_personal', models: ['qwen'] }
+            ]
           } };
         case 'PickerSelection': return { outcome: 'completed', result: ++selections === 1
           ? { mode: 'personal', provider: '', model: '' } : chosen };
@@ -137,8 +140,17 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
     const profile = screen.getByRole('combobox', { name: 'Profile' });
     await waitFor(() => expect(profile).toBeEnabled());
     fireEvent.click(profile);
-    fireEvent.click(screen.getByRole('option', { name: chosen.provider }));
-    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(chosen.model);
+    fireEvent.click(screen.getByRole('option', { name: 'Salad' }));
+    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue('qwen');
+    fireEvent.click(profile);
+    fireEvent.click(screen.getByRole('option', { name: 'Family' }));
+    const models = screen.getByRole('combobox', { name: 'Model' });
+    expect(models).toHaveValue('');
+    fireEvent.click(models);
+    expect(screen.queryByRole('option', { name: 'qwen' })).toBeNull();
+    expect(screen.getByRole('option', { name: 'other-model' })).toBeVisible();
+    fireEvent.click(screen.getByRole('option', { name: chosen.model }));
+    expect(models).toHaveValue(chosen.model);
     fireEvent.click(screen.getByRole('button', { name: 'Set model' }));
     await waitFor(() => expect(writes).toEqual([chosen]));
 

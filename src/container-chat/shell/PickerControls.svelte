@@ -4,6 +4,7 @@
   import type { BaseComponentProps } from '@json-render/svelte';
   import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
   import { choiceInOptions, parsePickerOptions, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
+  import { providerGroups } from './provider-groups';
   import { isRefused } from '../app/session';
   import { getPickerSession, type PickerProps } from './picker';
   import PickerCombo from './PickerCombo.svelte';
@@ -34,18 +35,9 @@
     options?.modes.find(native => native.id === entry.id && native.label.trim()) ?? entry));
   const admitsProject = $derived($context?.allowed.includes('project'));
   const projectReady = $derived(projects.some(entry => entry.project_id === project));
-  const profile = $derived(options?.providers.find(entry => entry.ref === provider));
-  const families = $derived.by(() => {
-    const groups = new Map<string, string[]>();
-    for (const { ref } of options?.providers ?? []) {
-      const family = ref.split('.')[0];
-      const group = groups.get(family);
-      if (group) group.push(ref);
-      else groups.set(family, [ref]);
-    }
-    return groups;
-  });
-  const models = $derived(new Map([['', profile?.models ?? []]]));
+  const providers = $derived(providerGroups(options?.providers ?? []));
+  const models = $derived(providers.find(item => item.key === provider)?.models ?? []);
+  const selected = $derived(models.find(item => item.key === model));
   const admitted = $derived(options?.modes.some(entry => entry.id === current));
   const modelDisabled = $derived(!!$active || !modelReadable || !admitted);
   let disposed = false;
@@ -85,8 +77,10 @@
 
   function showSelection(choice?: PickerChoice) {
     committed = choice;
-    provider = choice?.provider ?? '';
-    model = choice?.model ?? '';
+    const group = providers.find(item => item.models.some(route =>
+      route.provider === choice?.provider && route.model === choice?.model));
+    provider = group?.key ?? '';
+    model = group?.models.find(route => route.provider === choice?.provider && route.model === choice?.model)?.key ?? '';
   }
 
   let inspected: Awaited<ReturnType<typeof session.readContext>> | undefined;
@@ -98,7 +92,7 @@
     committedProject = here.project;
     modelReadable = false;
     if (!admitted) note = 'Model selection is unavailable for this mode.';
-    else if (!options.providers.length) note = 'No provider profiles available.';
+    else if (!providers.length) note = 'No providers available.';
     else void readSelection(here, options);
   });
 
@@ -110,8 +104,8 @@
       if (disposed || $context !== here) return;
       showSelection(selected);
       modelReadable = true;
-      if (!selected.model) note = `${warning}No model is bound. Choose a profile and model.`;
-      else if (!choiceInOptions(selected, listed)) note = `${warning}Current selection is not offered. Choose a profile and model.`;
+      if (!selected.model) note = `${warning}No model is bound. Choose a provider and model.`;
+      else if (!choiceInOptions(selected, listed)) note = `${warning}Current selection is not offered. Choose a provider and model.`;
       else note = warning;
     } catch (error) {
       if (!disposed && $context === here) note = `${warning}Current selection unavailable: ${(error as Error).message}${refreshHint}`;
@@ -142,8 +136,8 @@
 
   async function commit() {
     const here = $context;
-    if (modelDisabled || !here || !options) return;
-    const choice = { mode: here.mode, provider, model };
+    if (modelDisabled || !here || !options || !selected) return;
+    const choice = { mode: here.mode, provider: selected.provider, model: selected.model };
     if (!choiceInOptions(choice, options)) return;
     note = 'Setting model…';
     try {
@@ -193,22 +187,22 @@
         <span role="status">{projectNote}</span>
       {/if}
     {:else if control.field === 'provider'}
-      <PickerCombo label={control.label} description={control.description} groups={families} value={provider}
-        disabled={modelDisabled || !families.size} choose={ref => {
-          if (provider === ref) return;
-          provider = ref;
-          model = profile?.models.length === 1 ? profile.models[0] : '';
+      <PickerCombo label={control.label} description={control.description} options={providers} value={provider}
+        disabled={modelDisabled || !providers.length} choose={key => {
+          if (provider === key) return;
+          provider = key;
+          model = models.length === 1 ? models[0].key : '';
           note = '';
         }} />
     {:else}
       {#key provider}
-        <PickerCombo label={control.label} description={control.description} groups={models} value={model}
-          disabled={modelDisabled || !profile?.models.length} choose={id => { model = id; note = ''; }} />
+        <PickerCombo label={control.label} description={control.description} options={models} value={model}
+          disabled={modelDisabled || !models.length} choose={id => { model = id; note = ''; }} />
       {/key}
-      {#if profile && !profile.models.length}<span role="status">No models for this profile.</span>{/if}
+      {#if provider && !models.length}<span role="status">No models for this provider.</span>{/if}
     {/if}
   {/each}
-  <button type="button" class="display" disabled={modelDisabled || !profile?.models.includes(model)} onclick={commit}>Set model</button>
+  <button type="button" class="display" disabled={modelDisabled || !selected} onclick={commit}>Set model</button>
   <span role="status">{note}</span>
 </fieldset>
 

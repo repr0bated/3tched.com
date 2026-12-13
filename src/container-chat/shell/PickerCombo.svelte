@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  let { label, description, groups, value, choose, disabled }: {
-    label: string; description: string; groups: Map<string, string[]>; value: string;
+  let { label, description, options, value, choose, disabled }: {
+    label: string; description: string; options: { key: string; label: string }[]; value: string;
     choose: (value: string) => void; disabled: boolean;
   } = $props();
   const id = $props.id();
@@ -9,23 +9,15 @@
   let open = $state(false);
   let query = $state('');
   let active = $state(0);
+  const selected = $derived(options.find(item => item.key === value)?.label ?? '');
   const matches = $derived.by(() => {
-    const result = [];
     const needle = query.trim().toLowerCase();
-    for (const [family, options] of groups) {
-      let first = true;
-      for (const option of options) {
-        if (needle && !option.toLowerCase().includes(needle)) continue;
-        result.push({ option, heading: first ? family : '' });
-        first = false;
-      }
-    }
-    return result;
+    return needle ? options.filter(item => item.label.toLowerCase().includes(needle)) : options;
   });
   function show() {
     if (open || disabled) return;
     query = '';
-    active = Math.max(0, matches.findIndex(item => item.option === value));
+    active = Math.max(0, matches.findIndex(item => item.key === value));
     open = true;
     input.select();
   }
@@ -38,7 +30,7 @@
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!open) show();
       else if (matches.length) active = (active + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
-    } else if (event.key === 'Enter' && open && matches[active]) accept(matches[active].option);
+    } else if (event.key === 'Enter' && open && matches[active]) accept(matches[active].key);
     else if (event.key === 'Escape' && open) open = false;
     else return;
     event.preventDefault();
@@ -58,7 +50,7 @@
     <input {id} bind:this={input} role="combobox" autocomplete="off" aria-autocomplete="list"
       aria-describedby="{id}-help" aria-controls="{id}-options" aria-expanded={open}
       aria-activedescendant={open && matches[active] ? `${id}-${active}` : undefined}
-      {disabled} value={open ? query : value} placeholder={open && value ? value : `Search ${label}`}
+      {disabled} value={open ? query : selected} placeholder={open && selected ? selected : `Search ${label}`}
       onfocus={show} onclick={show} onblur={() => open = false} onkeydown={keys}
       oninput={event => { query = event.currentTarget.value; active = 0; open = true; }} />
     <button type="button" {disabled} aria-label="Toggle {label} options" tabindex="-1"
@@ -69,11 +61,10 @@
   </div>
   {#if open}
     <div role="listbox" aria-label={label} id="{id}-options" class="options">
-      {#each matches as item, i (item.option)}
-        {#if item.heading}<strong aria-hidden="true">{item.heading}</strong>{/if}
+      {#each matches as item, i (item.key)}
         <button type="button" role="option" tabindex="-1" id="{id}-{i}" class:active={active === i}
-          aria-selected={value === item.option} onmousedown={event => event.preventDefault()}
-          onclick={() => accept(item.option)}>{item.option}</button>
+          aria-selected={value === item.key} onmousedown={event => event.preventDefault()}
+          onclick={() => accept(item.key)}>{item.label}</button>
       {/each}
     </div>
     {#if !matches.length}<span role="status">No matches</span>{/if}
