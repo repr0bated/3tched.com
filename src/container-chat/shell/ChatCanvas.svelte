@@ -20,6 +20,7 @@
   import ChatPanel from '../app/ChatPanel.svelte';
   import { galleryFor, setGallery, type Gallery } from '../app/gallery';
   import { comicComponents } from '../canvas/registry';
+  import { withComicComponents } from '../catalog/comic-components';
   import ChatDock, { type DockSize } from './ChatDock.svelte';
   import TopBar from './TopBar.svelte';
   import ModelModePicker from './ModelModePicker.svelte';
@@ -48,9 +49,18 @@
   const skeleton = builtInSkeleton;
   let navHeight = $state(0);
   let topHeight = $state(0);
-  const available = $derived(new Set(components?.map(c => c.name)));
+  const available = $derived.by(() => {
+    const names = new Set<string>();
+    if (components?.length) {
+      for (const { name } of withComicComponents(components)) {
+        // Navigation and compliance are shell views, not shareable chat elements.
+        if (name !== 'ContainerNavigation' && name !== 'CompliancePage' && Object.hasOwn(comicComponents, name)) names.add(name);
+      }
+    }
+    return names;
+  });
   function canPreview(view: Spec) {
-    return Object.values(view.elements).every(el => available.has(el.type) && Object.hasOwn(comicComponents, el.type));
+    return Object.values(view.elements).every(el => available.has(el.type));
   }
   setGallery(() => ({
     api: galleryApi!, components: components!, feeds, canPreview,
