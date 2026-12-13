@@ -8,8 +8,8 @@ import { ReceiptError, type Door, type Receipt } from '../door/types';
 
 /**
  * One browser session against the door (design §3, §4, §5). No polling:
- * - sealed components from `json_render.list_components`, reloaded when a frame reports a new
- *   catalog_hash; schema arrives in the Subscribe stream, so nothing waits for `fuse.get_catalog`;
+ * - sealed components from `json_render.list_components` load independently of the picker
+ *   schema arriving in Subscribe. Neither waits for `fuse.get_catalog`;
  * - state from the Subscribe stream into one reducer; data_loss, disconnect or a catalog
  *   change resets it and hydrates again.
  */
@@ -18,6 +18,7 @@ export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIter
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'live' | 'stopped' | 'error';
 
+type CatalogState = { components?: SealedComponent[]; error?: string };
 type Context = { mode: ChatMode; allowed: ChatMode[]; project: string };
 type Activity = 'turn' | 'context' | 'model';
 
@@ -48,7 +49,8 @@ export function isRetryable(error: unknown): boolean {
 export class Session {
   /** The catalog hash the current feed was hydrated from, taken from its first frame. */
   catalogHash = '';
-  components: SealedComponent[] = [];
+  private currentCatalog = writable<CatalogState>({});
+  readonly catalog = readonly(this.currentCatalog);
   private surface = writable<PickerSurface | string>('Waiting for the sealed chat picker…');
   readonly picker = readonly(this.surface);
   private generation = 0;
@@ -112,10 +114,11 @@ export class Session {
     else this.activeCalls -= 1;
   }
 
-  async call(plugin: string, method: string, args: unknown = {}): Promise<Receipt> {
+  async call(plugin: string, method: string, args: unknown = {}, signal?: AbortSignal): Promise<Receipt> {
     const generation = this.generation;
     await this.acquireCallSlot();
     try {
+      signal?.throwIfAborted();
       if ((plugin === 'project' || plugin === 'threetched') && generation !== this.generation) {
         throw new Error('Chat picker changed before dispatch.');
       }
@@ -125,17 +128,45 @@ export class Session {
     }
   }
 
-  async loadComponents(): Promise<void> {
-    const listed = inner(await this.call('json_render', 'list_components', {}));
-    this.components = Array.isArray(listed.components) ? (listed.components as SealedComponent[]) : [];
+  private async readCatalog(signal?: AbortSignal): Promise<CatalogState> {
+    try {
+      const receipt = await this.call('json_render', 'list_components', {}, signal);
+      if (receipt.outcome !== 'completed') throw new ReceiptError(receipt, 'No completed catalog receipt.');
+      const { components } = inner(receipt);
+      if (!Array.isArray(components) || !components.length ||
+          !components.every(c => typeof c?.name === 'string' && c.name.trim() && c.props_schema != null)) {
+        throw new Error('No usable sealed components were returned.');
+      }
+      return { components };
+    } catch (reason) {
+      return { error: reason instanceof Error ? reason.message : 'The sealed catalog could not be loaded.' };
+    }
   }
 
   /** Subscribe and apply frames. Re-hydrates only on a catalog change, DATA_LOSS or a retryable
    * transport error; a stream the server ends cleanly, or any terminal error, stops the feed. */
   async run(signal?: AbortSignal): Promise<void> {
     this.status = 'connecting';
-    // The entry point loads the catalog before mounting the canvas. A new
-    // hydration is needed only if this feed loses its cursor or reconnects.
+    // A slow catalog read occupies at most one call slot across reconnects.
+    // Only a new hydration requests another read, never a catalog failure or
+    // the arrival of the picker schema within the same hydration.
+    let catalogGeneration = 0;
+    let loadingCatalog = false;
+    const refreshCatalog = async () => {
+      catalogGeneration++;
+      this.currentCatalog.set({});
+      if (loadingCatalog) return;
+      loadingCatalog = true;
+      for (;;) {
+        const generation = catalogGeneration;
+        const catalog = await this.readCatalog(signal);
+        if (signal?.aborted) return;
+        if (generation !== catalogGeneration) continue;
+        loadingCatalog = false;
+        this.currentCatalog.set(catalog);
+        return;
+      }
+    };
     let reload = false;
     let received = false;
     const waiting = () => this.surface.set('Still waiting for the sealed chat picker schema…');
@@ -147,9 +178,11 @@ export class Session {
     };
     if (signal?.aborted) return stop();
     signal?.addEventListener('abort', stop, { once: true });
+    void refreshCatalog();
     for (;;) {
-      this.reducer.reset();
+      const empty = this.reducer.reset();
       if (reload) {
+        for (const listener of this.listeners) listener(empty);
         this.replacePicker('Refreshing the sealed chat picker…');
         received = false;
         clearTimeout(deadline);
@@ -157,7 +190,6 @@ export class Session {
       }
       let again = false;
       try {
-        if (reload) await this.loadComponents();
         if (signal?.aborted) break;
         this.catalogHash = '';
         for await (const f of this.subscribeFeed([], signal)) {
@@ -165,7 +197,8 @@ export class Session {
           if (f.kind !== 'heartbeat') this.status = 'live';
           if (f.catalog_hash && !this.catalogHash) this.catalogHash = f.catalog_hash;
           else if (f.catalog_hash && f.catalog_hash !== this.catalogHash) {
-            again = true; // catalog changed: reload and hydrate again
+            again = true;
+            void refreshCatalog();
             break;
           }
           // Only the pinned Subscribe stream can supply host controls.
@@ -184,7 +217,8 @@ export class Session {
       } catch (e) {
         if (!signal?.aborted) {
           again = isRetryable(e);
-          if (!again) this.status = 'error';
+          if (again) void refreshCatalog();
+          else this.status = 'error';
         }
       }
       if (!again || signal?.aborted) break;

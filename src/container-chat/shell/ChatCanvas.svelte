@@ -16,9 +16,11 @@
   let spec = $state<Spec | null>(null);
   // Gallery mutations happen once on a completed render, never on a partial patch.
   let galleryRevision = $state(0);
-  let saveError = $state('');
+  let saveError = $state.raw<{ gallery: ReturnType<typeof galleryFor>; message: string }>();
   let galleryView = $state<'candidates' | 'catalog'>('candidates');
-  const galleryApi = $derived(session ? galleryFor(session) : null);
+  const catalog = $derived(session?.catalog);
+  const components = $derived($catalog?.components);
+  const galleryApi = $derived(session && components ? galleryFor(session) : null);
   // Plugin state for the canvas's read-only /plugins tree: the feed, plus frames a chat turn's
   // render stream carries.
   let feeds = $state<Record<string, unknown>>({});
@@ -32,13 +34,16 @@
   let navHeight = $state(0);
   let topHeight = $state(0);
   async function saveRendering(next: Spec, mode: ChatMode) {
-    if (!galleryApi) return;
-    saveError = '';
+    const gallery = galleryApi;
+    if (!gallery) return;
+    saveError = undefined;
     try {
-      await galleryApi.saveCandidate({ spec: next, title: next.root, mode });
-      galleryRevision += 1;
+      await gallery.saveCandidate({ spec: next, title: next.root, mode });
+      if (gallery === galleryApi) galleryRevision += 1;
     } catch (reason) {
-      saveError = reason instanceof Error ? reason.message : 'The rendering could not be saved.';
+      if (gallery === galleryApi) {
+        saveError = { gallery, message: reason instanceof Error ? reason.message : 'The rendering could not be saved.' };
+      }
     }
   }
   type Drawer = Extract<Slot, { kind: 'drawer' }>;
@@ -49,7 +54,6 @@
   const nav = $derived(skeleton.slots.find((s): s is Row => s.kind === 'row'));
   const views = $derived(splitSpec(spec, nav ? [nav.id] : []));
   const navSpec = $derived(nav ? (views.slots[nav.id] ?? null) : null);
-  const components = $derived(session?.components ?? []);
   const navigationSpec = {
     root: 'container-navigation',
     elements: {
@@ -84,7 +88,7 @@
           <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>
         </nav>
         {#if views.canvas}<Canvas spec={views.canvas} {components} {feeds} />{/if}
-        {#if saveError}<p role="alert">{saveError}</p>{/if}
+        {#if saveError?.gallery === galleryApi}<p role="alert">{saveError.message}</p>{/if}
         {#key `${galleryView}:${galleryRevision}`}
           <GalleryPanel
             gallery={galleryApi}
@@ -94,8 +98,10 @@
             onShow={(shown) => (spec = shown)}
           />
         {/key}
+      {:else if $catalog?.error}
+        <p role="alert">Canvas and gallery unavailable: {$catalog.error}</p>
       {:else}
-        <Canvas spec={views.canvas} {components} {feeds} />
+        <p role="status">Loading the sealed catalog for canvas and gallery…</p>
       {/if}
     </div>
   </main>

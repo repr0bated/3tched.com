@@ -10,29 +10,25 @@
 
   let { openChat = false, path = '' }: { openChat?: boolean; path?: string } = $props();
   const compliance = $derived(path.replace(/^\/+|\/+$/g, '') === 'compliance');
-  let error = $state('');
   let session = $state<Session | null>(null);
+  const catalog = $derived(session?.catalog);
   onMount(() => {
     const abort = new AbortController();
     const { door, subscribe } = createDoor({ baseUrl: window.location.origin });
-    const next = new Session(door, subscribe);
-    void next.loadComponents().then(
-      () => {
-        if (abort.signal.aborted) return;
-        session = next;
-        void next.run(abort.signal);
-      },
-      (reason: unknown) => {
-        if (!abort.signal.aborted) error = reason instanceof Error ? reason.message : 'The sealed catalog could not be loaded.';
-      },
-    );
+    session = new Session(door, subscribe);
+    void session.run(abort.signal);
     return () => abort.abort();
   });
 </script>
 
-{#if error}<p role="alert">{error}</p>{/if}
 {#if compliance}
-  <ComplianceView components={session?.components ?? []} />
+  {#if $catalog?.components}
+    <ComplianceView components={$catalog.components} />
+  {:else if $catalog?.error}
+    <p role="alert">Compliance unavailable: {$catalog.error}</p>
+  {:else}
+    <p role="status">Loading the sealed catalog for compliance…</p>
+  {/if}
 {:else}
   <ChatCanvas {session} {openChat} />
 {/if}

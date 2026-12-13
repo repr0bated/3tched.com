@@ -1,6 +1,8 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '../../test/native';
+import ContainerChat from '../ContainerChat.svelte';
 import { Session } from '../app/session';
+import * as client from '../door/client';
 import { ReceiptError, type Receipt } from '../door/types';
 import ModelModePicker from './ModelModePicker.svelte';
 import type { PickerSurface } from './picker';
@@ -19,12 +21,82 @@ const surface: PickerSurface = {
   ]
 };
 
+const pickerFrame = {
+  plugin_id: 'threetched', kind: 'initial', object_path: '/', state_generation: 1n,
+  schema: true, schema_hash: 'schema', catalog_hash: 'catalog',
+  value: { fields: { ui_surfaces: { default: [{
+    path: '/chat', name: 'chat.picker', schema: 'threetched.chat.picker', purpose: JSON.stringify(surface)
+  }] } } }
+} as const;
+
+it('keeps chat and the pinned picker mounted through a slow, refused catalog and a feed refresh', async () => {
+  const listed = Promise.withResolvers<Receipt>();
+  const reconnect = Promise.withResolvers<void>();
+  const end = Promise.withResolvers<void>();
+  let subscriptions = 0;
+  let catalogs = 0;
+  const door = vi.spyOn(client, 'createDoor').mockReturnValue({
+    door: {
+      async callMethod(_plugin, method) {
+        switch (method) {
+          case 'list_components':
+            if (++catalogs === 1) return listed.promise;
+            return { outcome: 'completed', result: { components: [{ name: 'Text', props_schema: { type: 'object' } }] } };
+          case 'get_context': return { outcome: 'completed', result: { mode: 'personal', allowed_modes: ['personal'] } };
+          case 'PickerOptions': return { outcome: 'completed', result: { modes: [{ id: 'personal', label: 'Personal' }], providers: [] } };
+          case 'get_gallery_access': return { outcome: 'completed', result: { can_promote: false, can_retire: false } };
+          case 'list_candidates': return { outcome: 'completed', result: { candidates: [], total: 0 } };
+          default: throw new Error(`Unexpected call: ${method}`);
+        }
+      }
+    },
+    async *subscribe() {
+      const first = ++subscriptions === 1;
+      yield pickerFrame;
+      if (first) {
+        await reconnect.promise;
+        throw Object.assign(new Error('Lost cursor'), { code: 'DATA_LOSS' });
+      }
+      await end.promise;
+    }
+  });
+  try {
+    render(ContainerChat, { openChat: true });
+    const input = await screen.findByRole('textbox', { name: 'Message' });
+    fireEvent.input(input, { target: { value: 'Keep this draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Model and mode' }));
+    expect(await screen.findByRole('radio', { name: 'Personal' })).toBeChecked();
+    expect(screen.queryByRole('region', { name: 'Candidate gallery' })).toBeNull();
+
+    await act(() => listed.reject(new ReceiptError({ outcome: 'refused' }, 'Catalog denied')));
+    expect(screen.getByRole('alert')).toHaveTextContent('Catalog denied');
+    expect(screen.getByRole('radio', { name: 'Personal' })).toBeEnabled();
+    expect(input).toHaveValue('Keep this draft');
+    expect(catalogs).toBe(1);
+    expect(subscriptions).toBe(1);
+
+    reconnect.resolve();
+    expect(await screen.findByRole('link', { name: 'Compliance' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Candidate gallery' })).toBeVisible();
+    expect(screen.queryByText(/Catalog denied/)).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this draft');
+    expect(subscriptions).toBe(2);
+    expect(catalogs).toBe(2);
+  } finally {
+    cleanup();
+    reconnect.resolve();
+    end.resolve();
+    door.mockRestore();
+  }
+});
+
 it('keeps admitted modes and projects interactive while providers load and restores the native controls on refusal', async () => {
   const options = Promise.withResolvers<Receipt>();
   const end = Promise.withResolvers<void>();
   const session = new Session({
     async callMethod(_plugin, method) {
       switch (method) {
+        case 'list_components': throw new ReceiptError({ outcome: 'refused' }, 'Catalog denied');
         case 'get_context': return { outcome: 'completed', result: { mode: 'project', project_id: 'p1', allowed_modes: ['project', 'personal'] } };
         case 'list': return { outcome: 'completed', result: { projects: [
           { project_id: 'p1', title: 'First', status: 'ready' }, { project_id: 'p2', title: 'Second', status: 'ready' },
@@ -36,13 +108,7 @@ it('keeps admitted modes and projects interactive while providers load and resto
       }
     }
   }, async function* () {
-    yield {
-      plugin_id: 'threetched', kind: 'initial', object_path: '/', state_generation: 1n,
-      schema: true, schema_hash: 'schema', catalog_hash: 'catalog',
-      value: { fields: { ui_surfaces: { default: [{
-        path: '/chat', name: 'chat.picker', schema: 'threetched.chat.picker', purpose: JSON.stringify(surface)
-      }] } } }
-    };
+    yield pickerFrame;
     await end.promise;
   });
   const feed = session.run();

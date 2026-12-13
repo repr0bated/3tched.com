@@ -19,6 +19,64 @@ function setup() {
   return { session, callMethod };
 }
 
+it('coalesces reseals behind one catalog read without starving chat or publishing stale components', async () => {
+  const first = Promise.withResolvers<Receipt>();
+  const latest = Promise.withResolvers<Receipt>();
+  const last = Promise.withResolvers<Receipt>();
+  const reads = [first, latest, last];
+  const settled = Promise.withResolvers<void>();
+  const reseal = Promise.withResolvers<void>();
+  const end = Promise.withResolvers<void>();
+  const abort = new AbortController();
+  const frame = (catalog_hash: string) => ({
+    kind: 'heartbeat' as const, catalog_hash, plugin_id: '', object_path: '', state_generation: 1n,
+  });
+  let generation = 0;
+  const session = new Session({
+    async callMethod(_plugin, method) {
+      if (method === 'get_context') return completed(personal);
+      if (method === 'list_components') return reads.shift()!.promise;
+      throw new Error(`Unexpected call: ${method}`);
+    }
+  }, async function* () {
+    yield frame(String(++generation));
+    if (generation < 4) yield frame(String(generation + 1));
+    else if (generation === 4) {
+      settled.resolve();
+      await reseal.promise;
+      yield frame('5');
+    } else await end.promise;
+  });
+  const published: string[] = [];
+  const unsubscribe = session.catalog.subscribe(({ components }) => {
+    if (components) published.push(components[0].name);
+  });
+  const listed = (name: string) => completed({ components: [{ name, props_schema: { type: 'object' } }] });
+  const feed = session.run(abort.signal);
+  try {
+    await settled.promise;
+    expect(reads).toHaveLength(2);
+    await expect(session.turnMode()).resolves.toBe('personal');
+    first.resolve(listed('Obsolete'));
+    latest.resolve(listed('Current'));
+    await vi.waitFor(() => expect(published).toEqual(['Current']));
+
+    reseal.resolve();
+    await vi.waitFor(() => expect(reads).toHaveLength(0));
+    expect(get(session.catalog).components).toBeUndefined();
+    abort.abort();
+    last.resolve(listed('After unmount'));
+    end.resolve();
+    await feed;
+    expect(published).toEqual(['Current']);
+  } finally {
+    abort.abort();
+    reseal.resolve();
+    end.resolve();
+    unsubscribe();
+  }
+});
+
 it('keeps the previous project available for chat after a refused switch', async () => {
   const { session, callMethod } = setup();
   callMethod.mockResolvedValueOnce(completed(project))

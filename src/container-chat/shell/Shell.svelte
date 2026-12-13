@@ -16,6 +16,7 @@
   // The default is read once; later changes are the user's (requirement 3.5).
   let layout = $state<ShellLayout>(untrack(() => ({ ...initial })));
   const columns = $derived(gridColumns(layout));
+  const catalog = $derived(session?.catalog);
 
   function toggle(panel: keyof ShellLayout) {
     layout[panel] = !layout[panel];
@@ -39,7 +40,8 @@
     {#if tab === 'stand' && session}
       <AccountabilityView call={(p, m, a) => session.call(p, m, a)} onask={(q) => { layout.chat = true; incoming = { id: (incoming?.id ?? 0) + 1, text: q }; }} />
     {:else}
-      <Canvas {spec} components={session?.components ?? []} />
+      {#if $catalog?.error}<p role="alert">Canvas unavailable: {$catalog.error}</p>{/if}
+      <Canvas {spec} components={$catalog?.components} />
     {/if}
   </main>
 
