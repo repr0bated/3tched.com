@@ -2,31 +2,39 @@
   import { onMount } from 'svelte';
   import { z } from 'zod';
   import type { BaseComponentProps } from '@json-render/svelte';
-  import type { ChatMode } from '../../chat/chat-mode';
-  import { choiceInOptions, parsePickerChoice, parsePickerOptions, type PickerOptions } from '../../chat/native-routing';
+  import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
+  import { choiceInOptions, parsePickerOptions, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
+  import { isRefused } from '../app/session';
   import { getPickerSession, type PickerProps } from './picker';
   import PickerCombo from './PickerCombo.svelte';
 
   let { props }: BaseComponentProps<PickerProps> = $props();
   const session = getPickerSession()();
   const projectList = z.array(z.object({ project_id: z.string().min(1), title: z.string(), status: z.string() }));
-  let projects = $state<z.infer<typeof projectList>>([]);
-  let options = $state.raw<PickerOptions>({ modes: [], providers: [] });
-  let allowed = $state<ChatMode[]>([]);
-  let current = $state<ChatMode>();
-  let project = $state('');
+  const { active, context } = session;
+  const writing = $derived($active === 'context' || $active === 'model');
+  const current = $derived($context?.mode);
+  const project = $derived($context?.project ?? '');
+  const radios: Partial<Record<ChatMode, HTMLInputElement>> = {};
+  let projects = $state.raw<z.infer<typeof projectList>>([]);
+  let options = $state.raw<PickerOptions>();
   let provider = $state('');
   let model = $state('');
-  let busy = $state(true);
-  let contextNote = $state('Reading current chat mode…');
+  let committed: PickerChoice | undefined;
+  let committedProject = '';
+  let modelReadable = $state(false);
+  let contextError = $state('');
+  let contextNote = $state('');
   let projectNote = $state('');
-  let note = $state('Loading chat options…');
-  const modes = $derived(options.modes.filter(entry => allowed.includes(entry.id)));
-  const admitsProject = $derived(modes.some(entry => entry.id === 'project'));
-  const profile = $derived(options.providers.find(entry => entry.ref === provider));
+  let note = $state('Loading provider options…');
+  const modes = $derived(CHAT_MODES.filter(entry => $context?.allowed.includes(entry.id)).map(entry =>
+    options?.modes.find(native => native.id === entry.id && native.label.trim()) ?? entry));
+  const admitsProject = $derived($context?.allowed.includes('project'));
+  const projectReady = $derived(projects.some(entry => entry.project_id === project));
+  const profile = $derived(options?.providers.find(entry => entry.ref === provider));
   const families = $derived.by(() => {
     const groups = new Map<string, string[]>();
-    for (const { ref } of options.providers) {
+    for (const { ref } of options?.providers ?? []) {
       const family = ref.split('.')[0];
       const group = groups.get(family);
       if (group) group.push(ref);
@@ -35,99 +43,108 @@
     return groups;
   });
   const models = $derived(new Map([['', profile?.models ?? []]]));
-  const admitted = $derived(modes.some(entry => entry.id === current));
+  const admitted = $derived(options?.modes.some(entry => entry.id === current));
+  const modelDisabled = $derived(!!$active || !modelReadable || !admitted);
   let disposed = false;
 
   onMount(() => {
-    void initialize();
+    void session.pickerCall('threetched', 'PickerOptions').then(parsePickerOptions).then(
+      result => { if (!disposed) { options = result; note = ''; } },
+      error => { if (!disposed) note = `Provider options unavailable: ${error.message}`; }
+    );
     return () => { disposed = true; };
   });
 
-  async function initialize() {
-    try {
-      const [context, listed] = await Promise.all([
-        session.readContext().then(context => {
-          current = context.mode;
-          project = context.project;
-          allowed = context.allowed;
-          contextNote = '';
-          if (!disposed && context.allowed.includes('project')) void loadProjects();
-          return context;
-        }, error => { contextNote = `Chat mode unavailable: ${error.message}`; return null; }),
-        session.pickerCall('threetched', 'PickerOptions').then(parsePickerOptions)
-      ]);
-      if (!context || disposed) { note = ''; return; }
-      options = listed;
-      if (!admitted) {
-        contextNote = modes.length ? 'Select an admitted chat mode.' : 'No chat modes are available.';
-        note = '';
-        return;
-      }
-      await readSelection(context.mode);
-    } catch (error) {
-      note = `Chat options unavailable: ${(error as Error).message}`;
-    } finally { busy = false; }
-  }
+  // A new picker can mount while the previous generation's write is settling.
+  $effect(() => {
+    if ($context || writing) return;
+    void session.readContext().catch(error => {
+      if (!disposed) contextError = `Chat mode unavailable: ${error.message}`;
+    });
+  });
 
-  async function loadProjects() {
+  $effect(() => {
+    if (!admitsProject) return;
+    let cancelled = false;
     projectNote = 'Loading projects…';
-    try {
-      const result = await session.pickerCall('project', 'list');
+    void session.pickerCall('project', 'list').then(result => {
+      if (cancelled) return;
       projects = projectList.parse(result.projects).filter(entry => entry.status === 'ready');
       projectNote = projects.length ? '' : 'No ready projects.';
-    } catch (error) { projectNote = `Projects unavailable: ${(error as Error).message}`; }
+    }).catch(error => {
+      if (!cancelled) projectNote = `Projects unavailable: ${error.message}`;
+    });
+    return () => { cancelled = true; projects = []; };
+  });
+
+  function showSelection(choice?: PickerChoice) {
+    committed = choice;
+    provider = choice?.provider ?? '';
+    model = choice?.model ?? '';
   }
 
-  async function readSelection(mode: ChatMode) {
-    if (!options.providers.length) { note = 'No provider profiles available.'; return; }
-    note = 'Reading model selection…';
+  $effect(() => {
+    const here = $context;
+    if (!here || !options) return;
+    if (here.mode !== committed?.mode || here.project !== committedProject) showSelection();
+    committedProject = here.project;
+    modelReadable = false;
+    if (!admitted) note = 'Model selection is unavailable for this mode.';
+    else if (!options.providers.length) note = 'No provider profiles available.';
+    else void readSelection(here, options);
+  });
+
+  async function readSelection(here: Awaited<ReturnType<typeof session.readContext>>, listed: PickerOptions, warning = '') {
+    modelReadable = false;
+    note = `${warning}Reading model selection…`;
     try {
-      const selected = parsePickerChoice(await session.pickerCall('threetched', 'PickerSelection', { mode }), mode);
-      if (!choiceInOptions(selected, options)) {
-        note = 'Current selection is not offered. Choose a profile and model.';
-        return;
-      }
-      provider = selected.provider;
-      model = selected.model;
-      note = '';
-    } catch (error) { note = `Current selection unavailable: ${(error as Error).message}`; }
+      const selected = await session.readSelection(here.mode, listed);
+      if (disposed || $context !== here) return;
+      showSelection(selected);
+      modelReadable = true;
+      if (!selected.model) note = `${warning}No model is bound. Choose a profile and model.`;
+      else if (!choiceInOptions(selected, listed)) note = `${warning}Current selection is not offered. Choose a profile and model.`;
+      else note = warning;
+    } catch (error) {
+      if (!disposed && $context === here) note = `${warning}Current selection unavailable: ${(error as Error).message}`;
+    }
   }
 
   async function pickMode(mode: ChatMode, id = '') {
-    if (busy || !modes.some(entry => entry.id === mode)) return;
+    const here = $context;
+    if ($active || !here?.allowed.includes(mode)) return;
     if (mode === 'project' && !projects.some(entry => entry.project_id === id)) return;
-    busy = true;
-    current = undefined;
-    provider = model = note = '';
     contextNote = 'Selecting chat mode…';
     try {
       await session.selectContext(mode, id || undefined);
-      if (disposed) return;
-      current = mode;
-      project = id;
-      contextNote = '';
-      await readSelection(mode);
+      if (!disposed) contextNote = '';
     } catch (error) {
-      project = '';
+      if (disposed) return;
+      if ($context === here) {
+        showSelection(committed);
+        if (!isRefused(error)) modelReadable = false;
+      }
       contextNote = `Mode selection not confirmed: ${(error as Error).message}`;
     }
-    finally { busy = false; }
   }
 
   async function commit() {
-    if (busy || !current || !admitted) return;
-    const choice = { mode: current, provider, model };
+    const here = $context;
+    if (modelDisabled || !here || !options) return;
+    const choice = { mode: here.mode, provider, model };
     if (!choiceInOptions(choice, options)) return;
-    busy = true;
     note = 'Setting model…';
     try {
-      const result = parsePickerChoice(await session.pickerCall('threetched', 'PickerSelect', choice), choice.mode);
-      if (result.provider !== choice.provider || result.model !== choice.model) throw new Error('Selection receipt mismatch.');
+      const result = await session.selectModel(choice, options);
+      if (disposed || $context !== here) return;
+      showSelection(result);
       note = `Model set to ${result.model}.`;
     } catch (error) {
-      provider = model = '';
+      if (disposed || $context !== here) return;
+      showSelection(committed);
       note = `Model selection not confirmed: ${(error as Error).message}`;
-    } finally { busy = false; }
+      if (!isRefused(error)) await readSelection(here, options, `${note} `);
+    }
   }
 </script>
 
@@ -138,25 +155,26 @@
       <fieldset>
         <legend>{control.label}</legend>
         {#each modes as entry (entry.id)}
-          <label><input type="radio" name="chat-mode" checked={current === entry.id}
-            disabled={busy || (entry.id === 'project' && !projects.some(p => p.project_id === project))}
-            onchange={event => {
-              event.currentTarget.checked = false;
+          <label><input type="radio" name="chat-mode" checked={current === entry.id} bind:this={radios[entry.id]}
+            disabled={!!$active || (entry.id === 'project' && !projectReady)}
+            onchange={() => {
+              // Native activation has already unchecked the previous radio.
+              if (current) radios[current]!.checked = true;
               void pickMode(entry.id, entry.id === 'project' ? project : '');
             }} />{entry.label}</label>
         {/each}
-        {#if !modes.length && current}<span>Current mode: {current}</span>{/if}
-        <span role="status">{contextNote}</span>
+        <span role="status">{$context ? contextNote : contextError || 'Reading current chat mode…'}</span>
       </fieldset>
     {:else if control.field === 'project'}
       {#if admitsProject}
         <label>{control.label}
-          <select disabled={busy || !projects.length} value={project} onchange={event => {
+          <select disabled={!!$active || !projects.length} value={project} onchange={event => {
             const id = event.currentTarget.value;
             event.currentTarget.value = project;
             void pickMode('project', id);
           }}>
             <option value="" disabled>Choose a project</option>
+            {#if project && !projectReady}<option value={project} disabled>{project}</option>{/if}
             {#each projects as item (item.project_id)}<option value={item.project_id}>{item.title}</option>{/each}
           </select>
         </label>
@@ -164,18 +182,21 @@
       {/if}
     {:else if control.field === 'provider'}
       <PickerCombo label={control.label} description={control.description} groups={families} value={provider}
-        disabled={busy || !admitted || !families.size} choose={ref => {
-          if (provider !== ref) { provider = ref; model = note = ''; }
+        disabled={modelDisabled || !families.size} choose={ref => {
+          if (provider === ref) return;
+          provider = ref;
+          model = profile?.models.length === 1 ? profile.models[0] : '';
+          note = '';
         }} />
     {:else}
       {#key provider}
         <PickerCombo label={control.label} description={control.description} groups={models} value={model}
-          disabled={busy || !profile?.models.length} choose={id => { model = id; note = ''; }} />
+          disabled={modelDisabled || !profile?.models.length} choose={id => { model = id; note = ''; }} />
       {/key}
       {#if profile && !profile.models.length}<span role="status">No models for this profile.</span>{/if}
     {/if}
   {/each}
-  <button type="button" class="display" disabled={busy || !admitted || !profile?.models.includes(model)} onclick={commit}>Set model</button>
+  <button type="button" class="display" disabled={modelDisabled || !profile?.models.includes(model)} onclick={commit}>Set model</button>
   <span role="status">{note}</span>
 </fieldset>
 

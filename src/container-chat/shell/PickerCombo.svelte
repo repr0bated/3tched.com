@@ -44,6 +44,7 @@
     event.preventDefault();
   }
   $effect(() => {
+    if (disabled) { open = false; return; }
     if (!open) return;
     const target = `${id}-${active}`;
     void tick().then(() => document.getElementById(target)?.scrollIntoView({ block: 'nearest' }));

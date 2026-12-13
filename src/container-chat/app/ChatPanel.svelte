@@ -3,7 +3,7 @@
   import { Chat } from '@ai-sdk/svelte';
   import { buildSpecFromParts, getTextFromParts, type Spec } from '@json-render/svelte';
   import { doorChatTransport } from '../../chat/door-chat-http';
-  import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
+  import type { ChatMode } from '../../chat/chat-mode';
   import type { Session } from './session';
   import { stateFrame, statusLabel, turnMeta, turnStatus } from './render-stream';
 
@@ -12,15 +12,15 @@
     onview: (spec: Spec) => void;
     oncomplete: (spec: Spec, mode: ChatMode) => void;
   } = $props();
+  const active = $derived(session.active);
   let turnMode: ChatMode | undefined;
+  let disposed = false;
+  let sendError = $state('');
   const chat = new Chat({
     id: crypto.randomUUID(),
-    transport: doorChatTransport(async () => {
-      const selected = await session.turnMode();
-      const mode = CHAT_MODES.find((entry) => entry.id === selected)?.id;
-      if (!mode) throw new Error('Select a chat mode before sending a message.');
-      turnMode = mode;
-      return { api: '/api/chat', mode };
+    transport: doorChatTransport(() => {
+      if (disposed || !turnMode || session.mode !== turnMode) throw new Error('Chat context changed before sending.');
+      return { api: '/api/chat', mode: turnMode };
     }),
     onData(part) {
       if (part.type !== 'data-state') return;
@@ -28,14 +28,14 @@
       if (frame) session.applyFrame(frame);
     },
     onFinish({ message, isAbort, isDisconnect, isError }) {
-      if (!turnMode || isAbort || isDisconnect || isError || turnMeta(message.metadata)?.status !== 'complete') return;
+      if (disposed || !turnMode || isAbort || isDisconnect || isError || turnMeta(message.metadata)?.status !== 'complete') return;
       const spec = buildSpecFromParts(message.parts);
       if (spec) oncomplete(spec, turnMode);
     },
   });
-  onDestroy(() => { void chat.stop(); });
+  onDestroy(() => { disposed = true; void chat.stop(); });
   let text = $state('');
-  const busy = $derived(chat.status === 'submitted' || chat.status === 'streaming');
+  const busy = $derived(!!$active || chat.status === 'submitted' || chat.status === 'streaming');
   const latest = $derived(chat.messages.at(-1));
   const meta = $derived(latest?.role === 'assistant' ? turnMeta(latest.metadata) : null);
   const phase = $derived(turnStatus(chat.status, meta, chat.error));
@@ -45,11 +45,20 @@
     if (spec) untrack(() => onview(spec));
   });
 
-  function send() {
+  async function send() {
     const message = text.trim();
     if (busy || !message) return;
-    text = '';
-    void chat.sendMessage({ text: message });
+    sendError = '';
+    try {
+      await session.sendTurn(async mode => {
+        if (disposed) return;
+        turnMode = mode;
+        if (text.trim() === message) text = '';
+        await chat.sendMessage({ text: message });
+      });
+    } catch (error) {
+      sendError = (error as Error).message;
+    } finally { turnMode = undefined; }
   }
 </script>
 
@@ -62,8 +71,8 @@
     {/each}
   </ol>
   {#if phase}<p class="display busy" role="status">{statusLabel(phase, meta?.model)}</p>{/if}
-  {#if chat.error}
-    <p class="err" role="alert">{chat.error.message || 'The chat request failed.'}</p>
+  {#if sendError || chat.error}
+    <p class="err" role="alert">{sendError || chat.error?.message || 'The chat request failed.'}</p>
   {/if}
   <form onsubmit={(e) => { e.preventDefault(); send(); }}>
     <textarea bind:value={text} rows="1" aria-label="Message" placeholder="Type your question…"

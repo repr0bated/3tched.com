@@ -1,7 +1,7 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
-import { writable, readonly } from 'svelte/store';
+import { get, writable, readonly } from 'svelte/store';
 import { parseSurface, type PickerSurface } from '../shell/picker';
-import { isChatMode } from '../../chat/native-routing';
+import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
@@ -18,6 +18,14 @@ export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIter
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'live' | 'stopped' | 'error';
 
+type Context = { mode: ChatMode; allowed: ChatMode[]; project: string };
+type Activity = 'turn' | 'context' | 'model';
+
+// Only a terminal refusal proves a write had no effect. A transport failure,
+// outcome_unknown, or a malformed completed receipt needs a fresh read.
+export function isRefused(error: unknown): boolean {
+  return error instanceof ReceiptError && error.receipt.outcome === 'refused';
+}
 
 // The mounted door has four bounded execution workers. Keep one free for an
 // interactive action while hydration, provider discovery and mode discovery
@@ -41,17 +49,27 @@ export class Session {
   /** The catalog hash the current feed was hydrated from, taken from its first frame. */
   catalogHash = '';
   components: SealedComponent[] = [];
-  mode?: string;
   private surface = writable<PickerSurface | string>('Waiting for the sealed chat picker…');
   readonly picker = readonly(this.surface);
   private generation = 0;
-  private selecting = false;
-  private contextRead?: Promise<{ mode: ChatMode; allowed: ChatMode[]; project: string }>;
+  private current = writable<Context | undefined>();
+  readonly context = readonly(this.current);
+  private contextRead?: Promise<Context>;
+  private contextUnknown = false;
+  private modelAccess?: Context;
+  private unknownModels = new Set<ChatMode>();
+  private activity = writable<Activity | null>(null);
+  readonly active = readonly(this.activity);
+
+  get mode(): ChatMode | undefined {
+    return get(this.current)?.mode;
+  }
 
   private replacePicker(value: PickerSurface | string) {
     this.generation++;
     this.contextRead = undefined;
-    this.mode = undefined;
+    this.modelAccess = undefined;
+    this.current.set(undefined);
     this.surface.set(value);
   }
   status: SessionStatus = 'disconnected';
@@ -120,24 +138,27 @@ export class Session {
     // hydration is needed only if this feed loses its cursor or reconnects.
     let reload = false;
     let received = false;
-    const missing = () => {
-      if (!received) {
-        received = true;
-        this.replacePicker('The chat picker schema was not supplied by this subscription.');
-      }
+    const waiting = () => this.surface.set('Still waiting for the sealed chat picker schema…');
+    let deadline = setTimeout(waiting, 60_000);
+    const stop = () => {
+      clearTimeout(deadline);
+      this.status = 'stopped';
+      this.replacePicker('Chat picker subscription ended.');
     };
-    let deadline = setTimeout(missing, 60_000);
+    if (signal?.aborted) return stop();
+    signal?.addEventListener('abort', stop, { once: true });
     for (;;) {
       this.reducer.reset();
       if (reload) {
         this.replacePicker('Refreshing the sealed chat picker…');
         received = false;
         clearTimeout(deadline);
-        deadline = setTimeout(missing, 60_000);
+        deadline = setTimeout(waiting, 60_000);
       }
       let again = false;
       try {
         if (reload) await this.loadComponents();
+        if (signal?.aborted) break;
         this.catalogHash = '';
         for await (const f of this.subscribeFeed([], signal)) {
           if (signal?.aborted) break;
@@ -153,7 +174,11 @@ export class Session {
             clearTimeout(deadline);
             received = true;
             this.replacePicker(f.schema_hash && f.catalog_hash ? parseSurface(f.value) : 'Unpinned chat picker schema.');
-          } else if (f.kind === 'heartbeat') missing();
+          } else if (f.kind === 'heartbeat' && !received) {
+            clearTimeout(deadline);
+            received = true;
+            this.surface.set('Chat picker not published. Check the sealed threetched schema and renderer picker read access.');
+          }
           this.applyFrame(f);
         }
       } catch (e) {
@@ -165,9 +190,12 @@ export class Session {
       if (!again || signal?.aborted) break;
       reload = true;
     }
-    if (this.status !== 'error') this.status = 'stopped';
-    clearTimeout(deadline);
-    this.replacePicker(this.status === 'error' ? 'Chat picker subscription failed.' : 'Chat picker subscription ended.');
+    signal?.removeEventListener('abort', stop);
+    if (signal?.aborted) return;
+    if (this.status === 'error') {
+      clearTimeout(deadline);
+      this.replacePicker('Chat picker subscription failed.');
+    } else stop();
   }
 
   async pickerCall(...[plugin, method, args = {}]:
@@ -183,44 +211,127 @@ export class Session {
     return result;
   }
 
-  readContext() {
-    if (!this.contextRead) {
-      const read = this.fetchContext().finally(() => {
-        if (this.contextRead === read) this.contextRead = undefined;
-      });
-      this.contextRead = read;
-    }
-    return this.contextRead;
+  readContext(): Promise<Context> {
+    if (get(this.activity) === 'context') return Promise.reject(new Error('Chat mode selection in progress.'));
+    return this.refreshContext();
   }
 
-  private async fetchContext() {
-    const body = await this.pickerCall('project', 'get_context');
-    if (!isChatMode(body.mode) || !Array.isArray(body.allowed_modes) ||
-        !body.allowed_modes.every(isChatMode) || !body.allowed_modes.includes(body.mode)) {
-      throw new Error('No admitted chat context was returned.');
-    }
-    const project = typeof body.project_id === 'string' ? body.project_id : '';
-    if (body.mode === 'project' && !project) throw new Error('Missing current project.');
-    this.mode = body.mode;
-    return { mode: body.mode, allowed: body.allowed_modes, project };
-  }
-
-  async turnMode() {
-    if (this.selecting) throw new Error('Wait for the chat mode selection to finish.');
-    return this.mode ?? (await this.readContext()).mode;
-  }
-
-  async selectContext(mode: string, project_id?: string) {
-    this.selecting = true;
-    this.mode = undefined;
-    try {
-      const result = await this.pickerCall('project', 'select_context', project_id ? { mode, project_id } : { mode });
-      if (result.mode !== mode || (result.project_id ?? undefined) !== project_id) {
-        throw new Error('The chat context receipt did not match the selection.');
+  private refreshContext(): Promise<Context> {
+    if (this.contextRead) return this.contextRead;
+    const read: Promise<Context> = this.pickerCall('project', 'get_context').then(body => {
+      if (this.contextRead !== read) throw new Error('Chat context changed during the read.');
+      if (!isChatMode(body.mode) || !Array.isArray(body.allowed_modes) ||
+          !body.allowed_modes.every(isChatMode) || !body.allowed_modes.includes(body.mode)) {
+        throw new Error('No admitted chat context was returned.');
       }
-      this.mode = mode;
-    } finally {
-      this.selecting = false;
+      const project = typeof body.project_id === 'string' ? body.project_id : '';
+      if (body.mode === 'project' && !project) throw new Error('Missing current project.');
+      const context = { mode: body.mode, allowed: body.allowed_modes, project };
+      this.contextUnknown = false;
+      this.current.set(context);
+      return context;
+    }).finally(() => {
+      if (this.contextRead === read) this.contextRead = undefined;
+    });
+    this.contextRead = read;
+    return read;
+  }
+
+  // A turn holds the selected context through the whole stream. Reads of
+  // projects, options and model bindings never take this lock.
+  private async exclusive<T>(activity: Activity, run: () => Promise<T>): Promise<T> {
+    if (get(this.activity)) throw new Error('Wait for the current turn or selection to finish.');
+    this.activity.set(activity);
+    try { return await run(); }
+    finally { this.activity.set(null); }
+  }
+
+  async turnMode(): Promise<ChatMode> {
+    const context = get(this.current) ?? await this.readContext();
+    const active = get(this.activity);
+    if (active && active !== 'turn') throw new Error('Wait for the chat selection to finish.');
+    if (context !== get(this.current) || this.contextUnknown || this.unknownModels.has(context.mode)) {
+      throw new Error('The current chat selection is not confirmed. Refresh before sending.');
     }
+    return context.mode;
+  }
+
+  sendTurn(send: (mode: ChatMode) => Promise<void>) {
+    return this.exclusive('turn', async () => {
+      const generation = this.generation;
+      const mode = await this.turnMode();
+      if (generation !== this.generation) throw new Error('Chat picker changed before sending.');
+      await send(mode);
+    });
+  }
+
+  async selectContext(mode: ChatMode, project_id?: string) {
+    const current = get(this.current);
+    if (!current?.allowed.includes(mode) || (mode === 'project' ? !project_id : project_id !== undefined)) {
+      throw new Error('Select an admitted chat mode and project.');
+    }
+    return this.exclusive('context', async () => {
+      // Retire only outstanding reads, not the last committed selection.
+      this.contextRead = undefined;
+      try {
+        const result = await this.pickerCall('project', 'select_context', project_id ? { mode, project_id } : { mode });
+        if (current !== get(this.current)) throw new Error('Chat picker changed.');
+        if (result.mode !== mode || (result.project_id ?? undefined) !== project_id) {
+          throw new Error('The chat context receipt did not match the selection.');
+        }
+        this.contextUnknown = false;
+        this.current.set({ mode, project: project_id ?? '', allowed: current.allowed });
+      } catch (error) {
+        if (current === get(this.current) && !isRefused(error)) {
+          this.contextUnknown = true;
+          try { await this.refreshContext(); }
+          catch (readError) {
+            throw new Error(`${(error as Error).message} Current context unavailable: ${(readError as Error).message}`, { cause: error });
+          }
+        }
+        throw error;
+      }
+    });
+  }
+
+  async readSelection(mode: ChatMode, options: PickerOptions): Promise<PickerChoice> {
+    const context = get(this.current);
+    if (this.contextUnknown || context?.mode !== mode || !options.modes.some(entry => entry.id === mode)) {
+      throw new Error('No admitted model picker for this mode.');
+    }
+    this.modelAccess = undefined;
+    const result = await this.pickerCall('threetched', 'PickerSelection', { mode });
+    if (this.contextUnknown || context !== get(this.current)) throw new Error('Chat context changed.');
+    // Only the explicit empty pair means unbound. Denials and partial
+    // bindings must not enable a write.
+    const selection = result.mode === mode && result.provider === '' && result.model === ''
+      ? { mode, provider: '', model: '' }
+      : parsePickerChoice(result, mode);
+    this.modelAccess = context;
+    this.unknownModels.delete(mode);
+    return selection;
+  }
+
+  async selectModel(choice: PickerChoice, options: PickerOptions) {
+    const { mode, provider, model } = choice;
+    const context = get(this.current);
+    if (this.contextUnknown || context?.mode !== mode || this.modelAccess !== context || !choiceInOptions(choice, options)) {
+      throw new Error('Select an admitted mode, profile and model.');
+    }
+    return this.exclusive('model', async () => {
+      try {
+        const result = parsePickerChoice(await this.pickerCall('threetched', 'PickerSelect', { mode, provider, model }), mode);
+        if (context !== get(this.current)) throw new Error('Chat context changed.');
+        if (result.provider !== provider || result.model !== model) throw new Error('Selection receipt mismatch.');
+        this.unknownModels.delete(mode);
+        return result;
+      } catch (error) {
+        if (context === get(this.current) && !isRefused(error)) {
+          this.modelAccess = undefined;
+          this.unknownModels.add(mode);
+        }
+        throw error;
+      }
+    });
   }
 }
