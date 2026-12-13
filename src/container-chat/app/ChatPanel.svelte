@@ -16,7 +16,7 @@
   const chat = new Chat({
     id: crypto.randomUUID(),
     transport: doorChatTransport(async () => {
-      const selected = session.mode ?? (await session.readContext()).mode;
+      const selected = await session.turnMode();
       const mode = CHAT_MODES.find((entry) => entry.id === selected)?.id;
       if (!mode) throw new Error('Select a chat mode before sending a message.');
       turnMode = mode;

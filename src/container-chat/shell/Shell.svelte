@@ -44,7 +44,7 @@
   </main>
 
   <section class="chat" class:collapsed={!layout.chat} aria-label="Chat">
-    {#if layout.picker}<ModelModePicker />{/if}
+    {#if layout.picker}<ModelModePicker {session} />{/if}
     {#if layout.chat}
       {#if session}
         <ChatPanel {session} {incoming} onview={(s) => (spec = s)} />

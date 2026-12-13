@@ -46,51 +46,6 @@ export function skeletonFrom(surfaces: unknown): Skeleton | null {
   }
 }
 
-/** One picker property from the sealed Models surface: `read`/`allowed` are `plugin.method#/pointer`,
- * `set` is `plugin.method`. The backend owns every value; the picker only reads and sets. */
-export interface PickerProperty {
-  name: string;
-  read: string;
-  set: string;
-  allowed?: string;
-}
-
-export interface Picker {
-  picker: 1;
-  text?: string;
-  properties: PickerProperty[];
-}
-
-/** The picker declared by the sealed Models surface's purpose, or null if absent or not version 1. */
-export function pickerFrom(surfaces: unknown): Picker | null {
-  if (!Array.isArray(surfaces)) return null;
-  const models = surfaces.find((s) => s && typeof s === 'object' && (s as { path?: unknown }).path === '/models') as
-    | { purpose?: unknown }
-    | undefined;
-  if (typeof models?.purpose !== 'string' || !models.purpose.startsWith('{')) return null;
-  try {
-    const parsed = JSON.parse(models.purpose) as Picker;
-    return parsed?.picker === 1 && Array.isArray(parsed.properties) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Split `plugin.method#/pointer` into its call and JSON pointer. */
-export function propertyRef(ref: string): { plugin: string; method: string; pointer: string } | null {
-  const m = /^([a-z_][a-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:#(\/.*))?$/.exec(ref);
-  return m ? { plugin: m[1], method: m[2], pointer: m[3] ?? '' } : null;
-}
-
-/** RFC 6901 pointer lookup. */
-export function atPointer(value: unknown, pointer: string): unknown {
-  if (!pointer) return value;
-  return pointer.slice(1).split('/').reduce<unknown>((at, raw) => {
-    const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
-    return at && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined;
-  }, value);
-}
-
 type FlatSpec = { root: string; elements: Record<string, { children?: string[] } & Record<string, unknown>> };
 
 /** Split one chatbot spec across slots: an element keyed by a chatbot-rendered slot id (other

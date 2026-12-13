@@ -1,9 +1,13 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
+import { writable, readonly } from 'svelte/store';
+import { parseSurface, type PickerSurface } from '../shell/picker';
+import { isChatMode } from '../../chat/native-routing';
+import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
 
 /**
- * One browser session against the door (design §3, §4, §5). No polling, no timers:
+ * One browser session against the door (design §3, §4, §5). No polling:
  * - sealed components from `json_render.list_components`, reloaded when a frame reports a new
  *   catalog_hash; schema arrives in the Subscribe stream, so nothing waits for `fuse.get_catalog`;
  * - state from the Subscribe stream into one reducer; data_loss, disconnect or a catalog
@@ -14,9 +18,6 @@ export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIter
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'live' | 'stopped' | 'error';
 
-/** One authenticated provider profile the sealed picker offers (`<family>.<alias>`), with the
- * models already configured on that profile. The key stays in ZeroClaw; this is the reference. */
-export type PickerProfile = { reference: string; label: string; models: string[] };
 
 // The mounted door has four bounded execution workers. Keep one free for an
 // interactive action while hydration, provider discovery and mode discovery
@@ -40,10 +41,19 @@ export class Session {
   /** The catalog hash the current feed was hydrated from, taken from its first frame. */
   catalogHash = '';
   components: SealedComponent[] = [];
-  /** The model of this container's ZeroClaw profile, once the picker reads or sets it. */
-  model: string | undefined = undefined;
-  /** The selected chat mode, once read from or selected through the project plugin. */
-  mode: string | undefined = undefined;
+  mode?: string;
+  private surface = writable<PickerSurface | string>('Waiting for the sealed chat picker…');
+  readonly picker = readonly(this.surface);
+  private generation = 0;
+  private selecting = false;
+  private contextRead?: Promise<{ mode: ChatMode; allowed: ChatMode[]; project: string }>;
+
+  private replacePicker(value: PickerSurface | string) {
+    this.generation++;
+    this.contextRead = undefined;
+    this.mode = undefined;
+    this.surface.set(value);
+  }
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
   private listeners = new Set<(s: FeedState) => void>();
@@ -85,8 +95,12 @@ export class Session {
   }
 
   async call(plugin: string, method: string, args: unknown = {}): Promise<Receipt> {
+    const generation = this.generation;
     await this.acquireCallSlot();
     try {
+      if ((plugin === 'project' || plugin === 'threetched') && generation !== this.generation) {
+        throw new Error('Chat picker changed before dispatch.');
+      }
       return await this.door.callMethod(plugin, method, args);
     } finally {
       this.releaseCallSlot();
@@ -105,8 +119,22 @@ export class Session {
     // The entry point loads the catalog before mounting the canvas. A new
     // hydration is needed only if this feed loses its cursor or reconnects.
     let reload = false;
+    let received = false;
+    const missing = () => {
+      if (!received) {
+        received = true;
+        this.replacePicker('The chat picker schema was not supplied by this subscription.');
+      }
+    };
+    let deadline = setTimeout(missing, 60_000);
     for (;;) {
       this.reducer.reset();
+      if (reload) {
+        this.replacePicker('Refreshing the sealed chat picker…');
+        received = false;
+        clearTimeout(deadline);
+        deadline = setTimeout(missing, 60_000);
+      }
       let again = false;
       try {
         if (reload) await this.loadComponents();
@@ -114,13 +142,19 @@ export class Session {
         for await (const f of this.subscribeFeed([], signal)) {
           if (signal?.aborted) break;
           if (f.kind !== 'heartbeat') this.status = 'live';
-          const s = this.reducer.apply(f);
-          for (const l of this.listeners) l(s);
           if (f.catalog_hash && !this.catalogHash) this.catalogHash = f.catalog_hash;
           else if (f.catalog_hash && f.catalog_hash !== this.catalogHash) {
             again = true; // catalog changed: reload and hydrate again
             break;
           }
+          // Only the pinned Subscribe stream can supply host controls.
+          // applyFrame() also accepts untrusted chat data, so never use its reducer here.
+          if (f.plugin_id === 'threetched' && f.schema) {
+            clearTimeout(deadline);
+            received = true;
+            this.replacePicker(f.schema_hash && f.catalog_hash ? parseSurface(f.value) : 'Unpinned chat picker schema.');
+          } else if (f.kind === 'heartbeat') missing();
+          this.applyFrame(f);
         }
       } catch (e) {
         if (!signal?.aborted) {
@@ -132,73 +166,61 @@ export class Session {
       reload = true;
     }
     if (this.status !== 'error') this.status = 'stopped';
+    clearTimeout(deadline);
+    this.replacePicker(this.status === 'error' ? 'Chat picker subscription failed.' : 'Chat picker subscription ended.');
   }
 
-  // ---- model and mode ----
-  // Mode and project stay with the project plugin. The model is the authenticated profile the
-  // sealed picker already offers (threetched PickerOptions / PickerSelection / PickerSelect):
-  // anthropic, openai, opencode, each with its own key. Selecting writes that profile onto the
-  // agent for the chosen mode. The picker does not name the agent and does not call config.set.
+  async pickerCall(...[plugin, method, args = {}]:
+    | ['threetched', 'PickerOptions']
+    | ['threetched', 'PickerSelection' | 'PickerSelect', Record<string, string>]
+    | ['project', 'get_context' | 'list']
+    | ['project', 'select_context', Record<string, string>]) {
+    const generation = this.generation;
+    const receipt = await this.call(plugin, method, args);
+    if (receipt.outcome !== 'completed') throw new ReceiptError(receipt, 'No completed picker receipt.');
+    const result = inner(receipt);
+    if (generation !== this.generation) throw new Error('Chat picker changed.');
+    return result;
+  }
 
-  private pickerBody(receipt: Receipt, method: string): Record<string, unknown> {
-    const body = inner(receipt);
-    if (receipt.success === false) {
-      throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? `${method} refused`));
+  readContext() {
+    if (!this.contextRead) {
+      const read = this.fetchContext().finally(() => {
+        if (this.contextRead === read) this.contextRead = undefined;
+      });
+      this.contextRead = read;
     }
-    return body;
+    return this.contextRead;
   }
-  /** Authenticated profiles the sealed picker offers, each with the models configured on it. */
-  async pickerProfiles(): Promise<PickerProfile[]> {
-    const body = this.pickerBody(await this.call('threetched', 'PickerOptions', {}), 'PickerOptions');
-    const providers = Array.isArray(body.providers) ? body.providers : [];
-    const profiles: PickerProfile[] = [];
-    for (const entry of providers) {
-      if (!entry || typeof entry !== 'object') continue;
-      const record = entry as Record<string, unknown>;
-      const reference = typeof record.ref === 'string' ? record.ref : '';
-      const label = typeof record.label === 'string' ? record.label : reference;
-      const models = Array.isArray(record.models) ? record.models.filter((model): model is string => typeof model === 'string' && model.length > 0) : [];
-      if (reference && models.length) profiles.push({ reference, label, models });
+
+  private async fetchContext() {
+    const body = await this.pickerCall('project', 'get_context');
+    if (!isChatMode(body.mode) || !Array.isArray(body.allowed_modes) ||
+        !body.allowed_modes.every(isChatMode) || !body.allowed_modes.includes(body.mode)) {
+      throw new Error('No admitted chat context was returned.');
     }
-    return profiles;
+    const project = typeof body.project_id === 'string' ? body.project_id : '';
+    if (body.mode === 'project' && !project) throw new Error('Missing current project.');
+    this.mode = body.mode;
+    return { mode: body.mode, allowed: body.allowed_modes, project };
   }
-  /** The profile and model currently bound for a mode. */
-  async pickerSelection(mode: string): Promise<{ provider: string; model: string }> {
-    const body = this.pickerBody(await this.call('threetched', 'PickerSelection', { mode }), 'PickerSelection');
-    return {
-      provider: typeof body.provider === 'string' ? body.provider : '',
-      model: typeof body.model === 'string' ? body.model : ''
-    };
+
+  async turnMode() {
+    if (this.selecting) throw new Error('Wait for the chat mode selection to finish.');
+    return this.mode ?? (await this.readContext()).mode;
   }
-  /** Bind the mode's agent to an offered profile. One sealed select; the model must be on that profile. */
-  async pickerSelect(mode: string, provider: string, model: string): Promise<void> {
-    this.pickerBody(await this.call('threetched', 'PickerSelect', { mode, provider, model }), 'PickerSelect');
-    this.model = model;
-  }
-  /** Offered modes and the current mode and project, from the project plugin. */
-  async readContext(): Promise<{ allowed: string[]; mode?: string; project_id?: string }> {
-    const receipt = await this.call('project', 'get_context', {});
-    const body = inner(receipt);
-    if (receipt.success === false) {
-      throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? 'refused'));
-    }
-    const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
-    this.mode = text(body.mode) ?? this.mode;
-    return {
-      allowed: Array.isArray(body.allowed_modes) ? body.allowed_modes.filter((m): m is string => typeof m === 'string') : [],
-      mode: this.mode,
-      project_id: text(body.project_id)
-    };
-  }
-  listProjects() {
-    return this.call('project', 'list', {});
-  }
+
   async selectContext(mode: string, project_id?: string) {
-    const receipt = await this.call('project', 'select_context', project_id ? { mode, project_id } : { mode });
-    if (receipt.success !== false) {
-      const selected = inner(receipt).mode;
-      this.mode = typeof selected === 'string' ? selected : mode;
+    this.selecting = true;
+    this.mode = undefined;
+    try {
+      const result = await this.pickerCall('project', 'select_context', project_id ? { mode, project_id } : { mode });
+      if (result.mode !== mode || (result.project_id ?? undefined) !== project_id) {
+        throw new Error('The chat context receipt did not match the selection.');
+      }
+      this.mode = mode;
+    } finally {
+      this.selecting = false;
     }
-    return receipt;
   }
 }
