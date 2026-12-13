@@ -57,6 +57,7 @@ export class Session {
   private current = writable<Context | undefined>();
   readonly context = readonly(this.current);
   private contextRead?: Promise<Context>;
+  private pickerReads = new Map<'PickerOptions' | 'list' | Context, Promise<Record<string, unknown>>>();
   private contextUnknown = false;
   private modelAccess?: Context;
   private unknownModels = new Set<ChatMode>();
@@ -67,9 +68,14 @@ export class Session {
     return get(this.current)?.mode;
   }
 
+  get hasConfirmedContext(): boolean {
+    return !this.contextUnknown && !!get(this.current);
+  }
+
   private replacePicker(value: PickerSurface | string) {
     this.generation++;
     this.contextRead = undefined;
+    this.pickerReads.clear();
     this.modelAccess = undefined;
     this.current.set(undefined);
     this.surface.set(value);
@@ -232,11 +238,26 @@ export class Session {
     } else stop();
   }
 
-  async pickerCall(...[plugin, method, args = {}]:
+  pickerCall(...[plugin, method, args = {}]:
     | ['threetched', 'PickerOptions']
     | ['threetched', 'PickerSelection' | 'PickerSelect', Record<string, string>]
     | ['project', 'get_context' | 'list']
     | ['project', 'select_context', Record<string, string>]) {
+    // Rapid drawer toggles share only outstanding reads. A new project or
+    // mode has a distinct context even when its mode name hasn't changed.
+    const key = method === 'PickerOptions' || method === 'list' ? method
+      : method === 'PickerSelection' ? get(this.current) : undefined;
+    if (!key) return this.dispatchPicker(plugin, method, args);
+    const pending = this.pickerReads.get(key);
+    if (pending) return pending;
+    const read = this.dispatchPicker(plugin, method, args).finally(() => {
+      if (this.pickerReads.get(key) === read) this.pickerReads.delete(key);
+    });
+    this.pickerReads.set(key, read);
+    return read;
+  }
+
+  private async dispatchPicker(plugin: string, method: string, args: Record<string, string>) {
     const generation = this.generation;
     const receipt = await this.call(plugin, method, args);
     if (receipt.outcome !== 'completed') throw new ReceiptError(receipt, 'No completed picker receipt.');
@@ -301,7 +322,7 @@ export class Session {
 
   async selectContext(mode: ChatMode, project_id?: string) {
     const current = get(this.current);
-    if (!current?.allowed.includes(mode) || (mode === 'project' ? !project_id : project_id !== undefined)) {
+    if (this.contextUnknown || !current?.allowed.includes(mode) || (mode === 'project' ? !project_id : project_id !== undefined)) {
       throw new Error('Select an admitted chat mode and project.');
     }
     return this.exclusive('context', async () => {

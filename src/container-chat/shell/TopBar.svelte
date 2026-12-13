@@ -19,7 +19,9 @@
     {/if}
   </div>
   {#if children}
-    <div class="drawer" id={drawerId} hidden={!open}>{@render children()}</div>
+    <div class="drawer" id={drawerId} hidden={!open}>
+      {#if open}{@render children()}{/if}
+    </div>
     <button type="button" class="pull display" aria-expanded={open} aria-controls={drawerId} onclick={() => (open = !open)}>
       {open ? '▲ Hide picker' : '▼ Model and mode'}
     </button>

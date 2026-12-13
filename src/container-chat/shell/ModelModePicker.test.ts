@@ -1,9 +1,10 @@
 import { expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '../../test/native';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '../../test/native';
 import ContainerChat from '../ContainerChat.svelte';
 import { Session } from '../app/session';
 import * as client from '../door/client';
 import { ReceiptError, type Receipt } from '../door/types';
+import ChatCanvas from './ChatCanvas.svelte';
 import ModelModePicker from './ModelModePicker.svelte';
 import type { PickerSurface } from './picker';
 
@@ -87,6 +88,74 @@ it('keeps chat and the pinned picker mounted through a slow, refused catalog and
     reconnect.resolve();
     end.resolve();
     door.mockRestore();
+  }
+});
+
+it('refreshes failed discovery on drawer reopen and reconciles a single model write without restarting chat', async () => {
+  const end = Promise.withResolvers<void>();
+  const write = Promise.withResolvers<Receipt>();
+  const chosen = { mode: 'personal', provider: 'family.profile', model: 'configured' };
+  const writes: unknown[] = [];
+  let discovery = 0;
+  let selections = 0;
+  const session = new Session({
+    async callMethod(_plugin, method, args) {
+      switch (method) {
+        case 'list_components': throw new ReceiptError({ outcome: 'refused' }, 'Catalog denied');
+        case 'get_context': return { outcome: 'completed', result: { mode: 'personal', allowed_modes: ['personal'] } };
+        case 'PickerOptions':
+          if (++discovery === 1) throw new Error('Providers offline');
+          return { outcome: 'completed', result: {
+            modes: [{ id: 'personal', label: 'Personal' }],
+            providers: [{ ref: chosen.provider, label: 'Profile', models: [chosen.model] }]
+          } };
+        case 'PickerSelection': return { outcome: 'completed', result: ++selections === 1
+          ? { mode: 'personal', provider: '', model: '' } : chosen };
+        case 'PickerSelect':
+          writes.push(args);
+          return write.promise;
+        default: throw new Error(`Unexpected call: ${method}`);
+      }
+    }
+  }, async function* () {
+    yield pickerFrame;
+    await end.promise;
+  });
+  const feed = session.run();
+  try {
+    render(ChatCanvas, { session, openChat: true });
+    const input = await screen.findByRole('textbox', { name: 'Message' });
+    fireEvent.input(input, { target: { value: 'Unsent draft' } });
+    const toggle = screen.getByRole('button', { name: 'Model and mode' });
+    expect(discovery).toBe(0);
+    fireEvent.click(toggle);
+    expect(await screen.findByText(/Providers offline/)).toHaveTextContent(/reopen/i);
+    expect(screen.getByRole('radio', { name: 'Personal' })).toBeEnabled();
+
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    const profile = screen.getByRole('combobox', { name: 'Profile' });
+    await waitFor(() => expect(profile).toBeEnabled());
+    fireEvent.click(profile);
+    fireEvent.click(screen.getByRole('option', { name: chosen.provider }));
+    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(chosen.model);
+    fireEvent.click(screen.getByRole('button', { name: 'Set model' }));
+    await waitFor(() => expect(writes).toEqual([chosen]));
+
+    fireEvent.click(toggle);
+    await act(() => fireEvent.click(toggle));
+    expect(discovery).toBe(2);
+    expect(selections).toBe(1);
+    write.reject(new ReceiptError({ outcome: 'outcome_unknown' }, 'Receipt lost'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(chosen.model));
+    expect(selections).toBe(2);
+    expect(writes).toEqual([chosen]);
+    await expect(session.turnMode()).resolves.toBe('personal');
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Unsent draft');
+  } finally {
+    cleanup();
+    end.resolve();
+    await feed;
   }
 });
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { z } from 'zod';
   import type { BaseComponentProps } from '@json-render/svelte';
   import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
@@ -11,7 +11,10 @@
   let { props }: BaseComponentProps<PickerProps> = $props();
   const session = getPickerSession()();
   const projectList = z.array(z.object({ project_id: z.string().min(1), title: z.string(), status: z.string() }));
-  const { active, context } = session;
+  const { active } = session;
+  const refreshHint = ' Close and reopen the picker to refresh.';
+  let contextReady = $state(false);
+  const context = $derived(contextReady ? session.context : undefined);
   const writing = $derived($active === 'context' || $active === 'model');
   const current = $derived($context?.mode);
   const project = $derived($context?.project ?? '');
@@ -47,20 +50,23 @@
   const modelDisabled = $derived(!!$active || !modelReadable || !admitted);
   let disposed = false;
 
-  onMount(() => {
+  onDestroy(() => { disposed = true; });
+
+  // Opening the drawer refreshes discovery, but a write from a previous
+  // opening must settle before we read its resulting context or binding.
+  let started = false;
+  $effect(() => {
+    if (started || writing) return;
+    started = true;
     void session.pickerCall('threetched', 'PickerOptions').then(parsePickerOptions).then(
       result => { if (!disposed) { options = result; note = ''; } },
-      error => { if (!disposed) note = `Provider options unavailable: ${error.message}`; }
+      error => { if (!disposed) note = `Provider options unavailable: ${error.message}${refreshHint}`; }
     );
-    return () => { disposed = true; };
-  });
-
-  // A new picker can mount while the previous generation's write is settling.
-  $effect(() => {
-    if ($context || writing) return;
-    void session.readContext().catch(error => {
-      if (!disposed) contextError = `Chat mode unavailable: ${error.message}`;
-    });
+    if (session.hasConfirmedContext) contextReady = true;
+    else void session.readContext().then(
+      () => { if (!disposed) contextReady = true; },
+      error => { if (!disposed) contextError = `Chat mode unavailable: ${error.message}${refreshHint}`; }
+    );
   });
 
   $effect(() => {
@@ -72,7 +78,7 @@
       projects = projectList.parse(result.projects).filter(entry => entry.status === 'ready');
       projectNote = projects.length ? '' : 'No ready projects.';
     }).catch(error => {
-      if (!cancelled) projectNote = `Projects unavailable: ${error.message}`;
+      if (!cancelled) projectNote = `Projects unavailable: ${error.message}${refreshHint}`;
     });
     return () => { cancelled = true; projects = []; };
   });
@@ -83,9 +89,11 @@
     model = choice?.model ?? '';
   }
 
+  let inspected: Awaited<ReturnType<typeof session.readContext>> | undefined;
   $effect(() => {
     const here = $context;
-    if (!here || !options) return;
+    if (!here || !options || inspected === here || writing) return;
+    inspected = here;
     if (here.mode !== committed?.mode || here.project !== committedProject) showSelection();
     committedProject = here.project;
     modelReadable = false;
@@ -106,7 +114,7 @@
       else if (!choiceInOptions(selected, listed)) note = `${warning}Current selection is not offered. Choose a profile and model.`;
       else note = warning;
     } catch (error) {
-      if (!disposed && $context === here) note = `${warning}Current selection unavailable: ${(error as Error).message}`;
+      if (!disposed && $context === here) note = `${warning}Current selection unavailable: ${(error as Error).message}${refreshHint}`;
     }
   }
 
@@ -125,6 +133,10 @@
         if (!isRefused(error)) modelReadable = false;
       }
       contextNote = `Mode selection not confirmed: ${(error as Error).message}`;
+      if (!session.hasConfirmedContext) {
+        contextReady = false;
+        contextError = contextNote + refreshHint;
+      }
     }
   }
 
