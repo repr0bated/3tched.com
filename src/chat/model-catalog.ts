@@ -1,5 +1,4 @@
 import type { DoorClient } from "../grpc/door";
-import type { ChatMode } from "./chat-mode";
 import { loadPickerModels, loadPickerOptions, type PickerOptions } from "./native-routing";
 
 export interface CatalogProvider {
@@ -8,6 +7,8 @@ export interface CatalogProvider {
   native_provider_id?: string | null;
   inference_url_prefix?: string | null;
   name?: string | null;
+  description?: string;
+  badge?: string;
   configured: boolean;
   enabled: boolean;
   status: string;
@@ -35,22 +36,26 @@ export interface CatalogModel {
 
 /** The catalog after one picker read, including any error. */
 export interface RefreshedCatalog {
+  canSelect: boolean;
+  modes: PickerOptions["modes"];
   providers: CatalogProvider[];
   models: CatalogModel[];
   refreshError: string | null;
 }
 
-export function catalogFromPicker(options: PickerOptions): { providers: CatalogProvider[]; models: CatalogModel[] } {
+export function catalogFromPicker(options: PickerOptions): Omit<RefreshedCatalog, "refreshError"> {
   const providers: CatalogProvider[] = options.providers.map((provider) => ({
-    provider_id: provider.ref,
-    native_provider_id: provider.ref,
+    provider_id: provider.key,
+    native_provider_id: provider.key,
     name: provider.label,
-    configured: true,
+    description: provider.description,
+    badge: provider.badge,
+    configured: provider.badge === "configured",
     enabled: true,
-    status: "ok",
+    status: provider.badge ?? "",
     control_plane_profiles: [],
   }));
-  return { providers, models: [] };
+  return { providers, models: [], canSelect: options.can_select, modes: options.modes };
 }
 
 /**
@@ -63,24 +68,24 @@ export async function refreshCatalog(client: DoorClient, assertCurrent?: () => v
   return { ...listed, refreshError: null };
 }
 
-/** Read providers only. A model list belongs to a single provider and mode. */
+/** Read providers only. Model suggestions are fetched for one provider at a time. */
 export async function listCatalog(
   client: DoorClient,
   options?: { assertCurrent?: () => void },
-): Promise<{ providers: CatalogProvider[]; models: CatalogModel[] }> {
+): Promise<Omit<RefreshedCatalog, "refreshError">> {
   options?.assertCurrent?.();
   const picker = await loadPickerOptions(client);
   options?.assertCurrent?.();
   return catalogFromPicker(picker);
 }
 
-export async function listProviderModels(client: DoorClient, providerId: string, mode: ChatMode): Promise<CatalogModel[]> {
-  const { models } = await loadPickerModels(client, mode, providerId);
-  return models.map(({ id, available }) => ({
+export async function listProviderModels(client: DoorClient, providerId: string): Promise<CatalogModel[]> {
+  const { models } = await loadPickerModels(client, providerId);
+  return models.map(id => ({
     provider_id: providerId,
     native_provider_id: providerId,
     model_id: id,
     name: id,
-    available,
+    available: true,
   }));
 }

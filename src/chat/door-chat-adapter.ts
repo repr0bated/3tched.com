@@ -43,7 +43,7 @@ import {
   setControlPlaneModel,
   type ControlPlaneModelAccess,
 } from "./control-plane-model";
-import { choiceInOptions, commitPickerSelection, loadPickerModels, loadPickerOptions } from "./native-routing";
+import { commitPickerSelection, loadPickerOptions, loadPickerSelection } from "./native-routing";
 import { loadCommittedCatalogRoute } from "./router-committed-route";
 import type { CommittedCatalogRoute } from "./router-committed-route";
 import { collectDoorChatReply, doorChatApi, doorChatTransport } from "./door-chat-http";
@@ -51,14 +51,15 @@ import type { AuthorizeTask, Elevate } from "./elevation";
 import { binaryMethods, type BinaryMethod } from "./threetchedfs-surface";
 
 function catalogOptions(providers: CatalogProvider[], models: CatalogModel[]): ProviderOption[] {
-  const configured = providers.filter((provider) => provider.configured && provider.enabled && provider.provider_id);
-  return configured.map((provider) => {
+  return providers.map((provider) => {
     const own = models.filter((model) => model.provider_id === provider.provider_id && model.model_id);
     const available = own.filter((model) => model.available);
     const ordered = available.length > 0 ? [...available, ...own.filter((model) => !model.available)] : own;
     return {
       id: provider.provider_id,
       label: provider.name?.trim() || provider.provider_id,
+      description: provider.description,
+      badge: provider.badge,
       auth: provider.auth ?? undefined,
       endpoint: provider.endpoint ?? undefined,
       sdk: provider.sdk ?? undefined,
@@ -249,12 +250,23 @@ export async function connectDoorChatAdapter(
       },
     },
     get providers() { return providers; },
-    async modelsForProvider(id, mode) {
+    get pickerModes() { return catalog.modes; },
+    get canSelectModel() { return catalog.canSelect; },
+    async readModeModel(mode) {
+      const generation = identityGeneration;
+      const context = contextGeneration;
+      const choice = await loadPickerSelection(client, mode);
+      if (generation !== identityGeneration || context !== contextGeneration) {
+        throw new DoorError("CANCELLED", "Model selection context changed during readback.");
+      }
+      return choice.provider ? { providerId: choice.provider, modelId: choice.model } : null;
+    },
+    async modelsForProvider(id) {
       const provider = catalog.providers.find(entry => entry.provider_id === id);
       if (!provider) throw new Error("Provider is not in the ZeroClaw catalog.");
       const generation = identityGeneration;
       const context = contextGeneration;
-      const models = await listProviderModels(client, id, mode);
+      const models = await listProviderModels(client, id);
       if (generation !== identityGeneration || context !== contextGeneration) {
         throw new DoorError("CANCELLED", "Model selection context changed during discovery.");
       }
@@ -362,25 +374,15 @@ export async function connectDoorChatAdapter(
       if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
         throw new Error("Model selection context changed before Apply.");
       }
-      if (chatContext.mode === "control_plane") {
-        throw new Error("The owner changes that agent with the threetched CLI.");
+      if (chatContext.mode !== "personal") {
+        throw new Error("Model changes are limited to Personal.");
       }
       const options = await loadPickerOptions(client);
       if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
         throw new Error("Model selection context changed before Apply.");
       }
       const choice = { mode: chatContext.mode, provider: selection.providerId, model: selection.modelId };
-      if (!options.providers.some(entry => entry.ref === choice.provider)) {
-        throw new Error("That provider is not available.");
-      }
-      const listing = await loadPickerModels(client, choice.mode, choice.provider);
-      if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
-        throw new Error("Model selection context changed before Apply.");
-      }
-      if (!choiceInOptions(choice, options, listing)) {
-        throw new Error(`The catalog model ${selection.providerId} / ${selection.modelId} is not available. Refresh models and choose an available model.`);
-      }
-      const committed = await commitPickerSelection(client, choice, options, listing);
+      const committed = await commitPickerSelection(client, choice, options);
       if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
         throw new Error("Model selection context changed before confirmation.");
       }

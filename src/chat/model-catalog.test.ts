@@ -5,7 +5,9 @@ import { PICKER_PLUGIN, PICKER_READ } from "./native-routing";
 
 const options = {
   modes: [{ id: "personal", label: "Personal" }],
-  providers: [{ ref: "opencode", label: "OpenCode" }],
+  providers: [{ key: "opencode", label: "OpenCode", badge: "needs setup" }],
+  help: "Provider list",
+  can_select: false,
 };
 
 function clientWith(call: unknown) {
@@ -19,6 +21,8 @@ describe("picker catalog", () => {
     expect(call).toHaveBeenCalledExactlyOnceWith(PICKER_PLUGIN, "PickerOptions", {}, PICKER_READ);
     expect(listed.providers.map((provider) => provider.provider_id)).toEqual(["opencode"]);
     expect(listed.models).toEqual([]);
+    expect(listed.canSelect).toBe(false);
+    expect(listed.providers[0].configured).toBe(false);
     expect(JSON.stringify(call.mock.calls)).not.toContain("providers.");
   });
 
@@ -31,15 +35,11 @@ describe("picker catalog", () => {
     expect(refreshed.providers).toHaveLength(1);
   });
 
-  it("loads the requested provider's models and preserves unavailable entries", async () => {
-    const args = { mode: "personal", provider: "opencode" };
-    const call = vi.fn().mockResolvedValue({ result: {
-      ...args, models: [{ id: "grok-4.7", available: true }, { id: "grok-3", available: false }],
-    } });
-    await expect(listProviderModels(clientWith(call), "opencode", "personal")).resolves.toEqual([
-      expect.objectContaining({ provider_id: "opencode", model_id: "grok-4.7", available: true }),
-      expect.objectContaining({ provider_id: "opencode", model_id: "grok-3", available: false }),
-    ]);
+  it("loads the native suggestions for just the chosen provider, in gateway order", async () => {
+    const args = { provider: "opencode" };
+    const call = vi.fn().mockResolvedValue({ result: { ...args, models: ["grok-4.7", "grok-3"], live: true } });
+    const suggestions = await listProviderModels(clientWith(call), "opencode");
+    expect(suggestions.map(model => model.model_id)).toEqual(["grok-4.7", "grok-3"]);
     expect(call).toHaveBeenCalledExactlyOnceWith(PICKER_PLUGIN, "PickerModels", args, PICKER_READ);
   });
 });

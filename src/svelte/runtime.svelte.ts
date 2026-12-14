@@ -30,6 +30,7 @@ export class Runtime {
   chatContext = $state.raw<ResolvedChatContext | null>(null);
   route = $state.raw<RouteSelection>({ providerId: "", modelId: "" });
   routeConfirmed = $state(false);
+  canSelectModel = $state(false);
   routePending = $state(false);
   routeError = $state<string | null>(null);
   routeReadError = $state<string | null>(null);
@@ -55,6 +56,7 @@ export class Runtime {
   constructor(adapter: ChatAdapter) {
     this.adapter = adapter;
     this.providerCatalog = adapter.providers;
+    this.canSelectModel = adapter.canSelectModel === true;
     this.catalogError = adapter.catalogError ?? null;
     this.routeReadError = adapter.initialRouteError ?? null;
     if (adapter.uiSurfaces) {
@@ -92,6 +94,20 @@ export class Runtime {
       this.interfaceScope = null;
       this.interfacePending = false;
       this.interfaceError = null;
+      if (this.chatContext && this.adapter.readModeModel) {
+        const generation = this.generation;
+        this.route = { providerId: "", modelId: "" };
+        this.routeConfirmed = false;
+        this.routeReadError = null;
+        void this.adapter.readModeModel(context.mode).then(route => {
+          if (this.disposed || generation !== this.generation || !route || this.routeConfirmed || this.routePending) return;
+          this.route = route;
+          this.routeConfirmed = true;
+        }, error => {
+          if (this.disposed || generation !== this.generation || this.routeConfirmed || this.routePending) return;
+          this.routeReadError = error instanceof Error ? error.message : "Current model unavailable.";
+        });
+      }
     }
     this.chatContext = context;
   };
@@ -183,7 +199,7 @@ export class Runtime {
     if (!provider || !context) return;
     let cancelled = false;
     this.catalogError = null;
-    void this.adapter.modelsForProvider(id, context.mode).then(models => {
+    void this.adapter.modelsForProvider(id).then(models => {
       if (!cancelled && !this.disposed) this.listed = { ...provider, models };
     }, error => {
       if (!cancelled && !this.disposed) this.catalogError = error instanceof Error ? error.message : "Models unavailable.";
@@ -201,6 +217,7 @@ export class Runtime {
       .then((next) => {
         if (!this.disposed) {
           this.providerCatalog = next;
+          this.canSelectModel = this.adapter.canSelectModel === true;
           this.catalogError = this.adapter.catalogError ?? null;
         }
       })
@@ -238,10 +255,7 @@ export class Runtime {
     if (
       this.disposed ||
       this.routePending ||
-      (this.adapter.kind === "remote" &&
-        (!this.chatContext ||
-          this.chatContext.mode === "control_plane" ||
-          this.chatContext.mode === "ui_render"))
+      (this.adapter.kind === "remote" && (!this.canSelectModel || this.chatContext?.mode !== "personal"))
     )
       return;
     const generation = this.generation;

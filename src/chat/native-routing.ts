@@ -14,19 +14,23 @@ export interface PickerMode {
 }
 
 export interface PickerProvider {
-  ref: string;
+  key: string;
   label: string;
+  badge?: string;
+  description?: string;
 }
 
 export interface PickerModels {
-  mode: ChatMode;
   provider: string;
-  models: { id: string; available: boolean }[];
+  models: string[];
+  live: boolean;
 }
 
 export interface PickerOptions {
   modes: PickerMode[];
   providers: PickerProvider[];
+  help: string;
+  can_select: boolean;
 }
 
 export interface PickerChoice {
@@ -45,7 +49,7 @@ function isProviderId(value: unknown): value is string {
 }
 
 function isModelId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.trim() === value && !value.includes("\u0000");
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
 /** Only native provider IDs are public. A configured family.alias is not a provider ID. */
@@ -53,7 +57,9 @@ export function parsePickerOptions(result: unknown): PickerOptions {
   if (!result || typeof result !== "object" || Array.isArray(result) || !("modes" in result) || !("providers" in result)) {
     throw new Error("Picker options are unavailable.");
   }
-  if (!Array.isArray(result.modes) || !Array.isArray(result.providers)) {
+  if (!Array.isArray(result.modes) || !Array.isArray(result.providers) ||
+      !("help" in result) || typeof result.help !== "string" ||
+      !("can_select" in result) || typeof result.can_select !== "boolean") {
     throw new Error("Picker options are unavailable.");
   }
   const modes: PickerMode[] = [];
@@ -69,35 +75,27 @@ export function parsePickerOptions(result: unknown): PickerOptions {
     modes.push({ id: entry.id, label: entry.label });
   }
   const providers: PickerProvider[] = [];
-  const seenRefs = new Set<string>();
+  const seenKeys = new Set<string>();
   for (const entry of result.providers) {
-    if (!entry || typeof entry !== "object" || !isProviderId(entry.ref) ||
-        typeof entry.label !== "string" || !entry.label.trim() || seenRefs.has(entry.ref)) {
+    if (!entry || typeof entry !== "object" || !isProviderId(entry.key) ||
+        typeof entry.label !== "string" || !entry.label.trim() || seenKeys.has(entry.key) ||
+        (entry.badge != null && typeof entry.badge !== "string") ||
+        (entry.description != null && typeof entry.description !== "string")) {
       throw new Error("Picker options returned an invalid provider.");
     }
-    seenRefs.add(entry.ref);
-    providers.push({ ref: entry.ref, label: entry.label });
+    seenKeys.add(entry.key);
+    providers.push({ key: entry.key, label: entry.label, badge: entry.badge ?? undefined, description: entry.description ?? undefined });
   }
-  return { modes, providers };
+  return { modes, providers, help: result.help, can_select: result.can_select };
 }
 
-export function parsePickerModels(result: unknown, mode: ChatMode, provider: string): PickerModels {
-  if (!result || typeof result !== "object" || !("mode" in result) || result.mode !== mode ||
-      !("provider" in result) || result.provider !== provider || !isProviderId(provider) ||
-      !("models" in result) || !Array.isArray(result.models)) {
-    throw new Error("Model catalog did not match the requested mode and provider.");
+export function parsePickerModels(result: unknown, provider: string): PickerModels {
+  if (!result || typeof result !== "object" || !("provider" in result) || result.provider !== provider ||
+      !isProviderId(provider) || !("live" in result) || typeof result.live !== "boolean" ||
+      !("models" in result) || !Array.isArray(result.models) || !result.models.every(isModelId)) {
+    throw new Error("Model catalog did not match the requested provider.");
   }
-  const ids = new Set<string>();
-  const models: PickerModels["models"] = [];
-  for (const entry of result.models) {
-    if (!entry || typeof entry !== "object" || !isModelId(entry.id) ||
-        typeof entry.available !== "boolean" || ids.has(entry.id)) {
-      throw new Error("Invalid model in provider catalog.");
-    }
-    ids.add(entry.id);
-    models.push({ id: entry.id, available: entry.available });
-  }
-  return { mode, provider, models };
+  return { provider, models: result.models, live: result.live };
 }
 
 export function parsePickerChoice(result: unknown, mode: ChatMode): PickerChoice {
@@ -110,11 +108,10 @@ export function parsePickerChoice(result: unknown, mode: ChatMode): PickerChoice
   return { mode, provider: result.provider, model: result.model };
 }
 
-export function choiceInOptions(choice: PickerChoice, options: PickerOptions, listing: PickerModels): boolean {
-  return listing.mode === choice.mode && listing.provider === choice.provider &&
+export function choiceInOptions(choice: PickerChoice, options: PickerOptions): boolean {
+  return options.can_select && choice.mode === "personal" && isModelId(choice.model) &&
     options.modes.some((mode) => mode.id === choice.mode) &&
-    options.providers.some((provider) => provider.ref === choice.provider) &&
-    listing.models.some((model) => model.id === choice.model && model.available);
+    options.providers.some((provider) => provider.key === choice.provider);
 }
 
 export async function loadPickerOptions(client: Pick<DoorClient, "call">): Promise<PickerOptions> {
@@ -122,10 +119,10 @@ export async function loadPickerOptions(client: Pick<DoorClient, "call">): Promi
   return parsePickerOptions(result);
 }
 
-export async function loadPickerModels(client: Pick<DoorClient, "call">, mode: ChatMode, provider: string): Promise<PickerModels> {
-  if (!isChatMode(mode) || !isProviderId(provider)) throw new Error("Invalid mode or provider.");
-  const { result } = await client.call(PICKER_PLUGIN, "PickerModels", { mode, provider }, PICKER_READ);
-  return parsePickerModels(result, mode, provider);
+export async function loadPickerModels(client: Pick<DoorClient, "call">, provider: string): Promise<PickerModels> {
+  if (!isProviderId(provider)) throw new Error("Invalid provider.");
+  const { result } = await client.call(PICKER_PLUGIN, "PickerModels", { provider }, PICKER_READ);
+  return parsePickerModels(result, provider);
 }
 
 export async function loadPickerSelection(client: Pick<DoorClient, "call">, mode: ChatMode): Promise<PickerChoice> {
@@ -138,15 +135,14 @@ export async function loadPickerSelection(client: Pick<DoorClient, "call">, mode
   return parsePickerChoice(result, mode);
 }
 
-/** Only a model offered for this exact mode and provider may be applied. */
+/** Suggestions are not an allowlist. The bridge checks the committed mode and owned binding. */
 export async function commitPickerSelection(
   client: Pick<DoorClient, "call">,
   choice: PickerChoice,
   options: PickerOptions,
-  listing: PickerModels,
 ): Promise<PickerChoice> {
-  if (!choiceInOptions(choice, options, listing)) {
-    throw new Error("That model is not in the picker options.");
+  if (!choiceInOptions(choice, options)) {
+    throw new Error("Model changes require an admitted provider and Personal selection access.");
   }
   const { result } = await client.call(
     PICKER_PLUGIN,

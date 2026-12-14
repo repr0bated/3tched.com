@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { ProviderOption, RouteSelection } from "../chat/chat-adapter";
-  import { getRuntime } from "./runtime.svelte";
   let {
     providers,
     draft,
@@ -12,9 +11,6 @@
     setDraft: (route: RouteSelection) => void;
     disabled: boolean;
   } = $props();
-  const runtime = getRuntime();
-  const providerId = $derived(draft.providerId);
-  $effect(() => runtime.observeProvider(providerId));
   let provider = $derived(providers.find((p) => p.id === draft.providerId));
   let models = $derived(provider?.models ?? []);
 </script>

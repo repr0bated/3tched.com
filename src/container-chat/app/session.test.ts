@@ -8,11 +8,11 @@ import { Session } from './session';
 const personal = { mode: 'personal', allowed_modes: ['personal', 'project'] };
 const project = { ...personal, mode: 'project', project_id: 'p1' };
 const offered: PickerOptions = {
-  modes: [{ id: 'project', label: 'Project' }],
-  providers: [{ ref: 'family', label: 'Family' }]
+  modes: [{ id: 'project', label: 'Project' }, { id: 'personal', label: 'Personal' }],
+  providers: [{ key: 'family', label: 'Family' }],
+  can_select: true, help: ''
 };
 const binding = { mode: 'project', provider: 'family', model: 'configured' } as const;
-const listing = { mode: binding.mode, provider: binding.provider, models: [{ id: binding.model, available: true }] };
 const completed = (result: unknown): Receipt => ({ outcome: 'completed', result });
 
 function setup() {
@@ -212,33 +212,47 @@ it('blocks turns when reconciliation fails and an earlier read arrives late', as
   await expect(session.turnMode()).rejects.toThrow(/confirm/i);
 });
 
-it('ignores a late binding for the previous project and keeps an explicitly unbound agent selectable', async () => {
+it('ignores a late binding for the previous project and refuses even a forged Personal selection', async () => {
   const { session, callMethod } = setup();
   const previous = Promise.withResolvers<Receipt>();
   const unbound = { mode: 'project', provider: '', model: '' };
   callMethod.mockResolvedValueOnce(completed(project))
     .mockReturnValueOnce(previous.promise)
     .mockResolvedValueOnce(completed({ mode: 'project', project_id: 'p2' }))
-    .mockResolvedValueOnce(completed(unbound))
-    .mockResolvedValueOnce(completed(binding));
+    .mockResolvedValueOnce(completed(unbound));
   await session.readContext();
   const stale = session.readSelection('project', offered);
   await session.selectContext('project', 'p2');
   await expect(session.readSelection('project', offered)).resolves.toEqual(unbound);
   previous.resolve(completed(binding));
   await expect(stale).rejects.toThrow();
-  await expect(session.selectModel(binding, offered, listing)).resolves.toEqual(binding);
+  await expect(session.selectModel(binding, offered)).rejects.toThrow();
+  await expect(session.selectModel({ ...binding, mode: 'personal' }, offered)).rejects.toThrow();
+  expect(callMethod).toHaveBeenCalledTimes(4);
+});
+
+it('allows a typed ID for an explicitly unbound Personal agent only with the selection grant', async () => {
+  const { session, callMethod } = setup();
+  const choice = { ...binding, mode: 'personal' } as const;
+  callMethod.mockResolvedValueOnce(completed(personal))
+    .mockResolvedValueOnce(completed({ mode: 'personal', provider: '', model: '' }))
+    .mockResolvedValueOnce(completed(choice));
+  await session.readContext();
+  await session.readSelection('personal', offered);
+  await expect(session.selectModel(choice, { ...offered, can_select: false })).rejects.toThrow();
+  await expect(session.selectModel(choice, offered)).resolves.toEqual(choice);
+  expect(callMethod).toHaveBeenCalledTimes(3);
 });
 
 it('does not interpret a refused binding read as permission to set a model', async () => {
   const { session, callMethod } = setup();
-  callMethod.mockResolvedValueOnce(completed(project))
+  callMethod.mockResolvedValueOnce(completed(personal))
     .mockRejectedValueOnce(new ReceiptError({ outcome: 'refused' }, 'Not owned'));
   await session.readContext();
-  await expect(session.readSelection('project', offered)).rejects.toThrow('Not owned');
-  await expect(session.selectModel(binding, offered, listing)).rejects.toThrow();
+  await expect(session.readSelection('personal', offered)).rejects.toThrow('Not owned');
+  await expect(session.selectModel({ ...binding, mode: 'personal' }, offered)).rejects.toThrow();
   expect(callMethod).toHaveBeenCalledTimes(2);
-  await expect(session.turnMode()).resolves.toBe('project');
+  await expect(session.turnMode()).resolves.toBe('personal');
 });
 
 it('does not switch contexts during a turn or accept a mode outside admission', async () => {

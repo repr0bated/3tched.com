@@ -5,7 +5,7 @@ import { currentControlPlaneModel, setControlPlaneModel } from "./control-plane-
 import { PICKER_PLUGIN, PICKER_READ } from "./native-routing";
 
 const model = {
-  provider_id: "opencode.go_dashboard",
+  provider_id: "opencode",
   model_id: "grok-4.7",
   available: true,
 } as CatalogModel;
@@ -13,11 +13,11 @@ const model = {
 describe("control-plane model", () => {
   it("reads PickerSelection and does not patch another agent's alias", async () => {
     const call = vi.fn().mockResolvedValue({
-      result: { mode: "control_plane", provider: "opencode.go_dashboard", model: "grok-4.7" },
+      result: { mode: "control_plane", provider: "opencode", model: "grok-4.7" },
     });
     const client = { call } as unknown as DoorClient;
     await expect(currentControlPlaneModel(client, [model])).resolves.toEqual({
-      providerId: "opencode.go_dashboard",
+      providerId: "opencode",
       modelId: "grok-4.7",
     });
     expect(call).toHaveBeenCalledExactlyOnceWith(
@@ -26,7 +26,7 @@ describe("control-plane model", () => {
     const elevate = vi.fn();
     await expect(setControlPlaneModel(
       client,
-      { providerId: "opencode.go_dashboard", modelId: "grok-4.7" },
+      { providerId: "opencode", modelId: "grok-4.7" },
       [model],
       elevate,
     )).rejects.toThrow("threetched CLI");

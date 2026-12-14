@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "../test/native";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatAdapter } from "./chat-adapter";
-import type { NotebookSummary, ProjectSummary, ResolvedChatContext } from "./chat-mode";
+import { CHAT_MODES, type NotebookSummary, type ProjectSummary, type ResolvedChatContext } from "./chat-mode";
 import ModeStrip from "../svelte/ModeStrip.svelte";
 
 const personal: ResolvedChatContext = {
@@ -35,7 +35,8 @@ function doorAdapter(
           ? `session/own-session/personal/${personalNamespace ?? "main"}`
           : `session/own-session/${mode}`,
   }));
-  const adapter = { kind: "remote", getChatContext, listProjects, listNotebooks, selectNotebook, selectChatMode } as unknown as ChatAdapter;
+  const pickerModes = CHAT_MODES.map(mode => mode.id === "control_plane" ? { ...mode, label: "Developer" } : mode);
+  const adapter = { kind: "remote", pickerModes, getChatContext, listProjects, listNotebooks, selectNotebook, selectChatMode } as unknown as ChatAdapter;
   return { adapter, getChatContext, listProjects, listNotebooks, selectNotebook, selectChatMode };
 }
 
@@ -53,7 +54,7 @@ describe("ModeStrip", () => {
     const selector = await screen.findByRole("combobox", { name: "Mode" });
     expect(selector).toHaveValue("personal");
     expect([...selector.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-      "Personal", "Project", "Control plane", "Accountability", "NotebookLM", "UI render",
+      "Personal", "Project", "Developer", "Accountability", "NotebookLM", "UI render",
     ]);
     expect(screen.getByRole("combobox", { name: "Namespace" })).toHaveValue("main");
     expect(screen.getByText("session/own-session/personal/main")).toBeInTheDocument();

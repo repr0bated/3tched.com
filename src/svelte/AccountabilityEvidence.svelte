@@ -2,6 +2,7 @@
   import { getRuntime } from "./runtime.svelte";
   const runtime = getRuntime();
   let pane = $state<"semantic" | "chatbot">("semantic");
+  const control = $derived(runtime.adapter.pickerModes?.find(mode => mode.id === "control_plane"));
   let query = $state(""),
     history = $state<string[]>([]),
     question = $state(""),
@@ -24,8 +25,8 @@
     <button type="button" aria-pressed={pane === "semantic"} onclick={() => (pane = "semantic")}>Semantic</button>
     <button type="button" aria-pressed={pane === "chatbot"} onclick={() => (pane = "chatbot")}>Chatbot</button>
   </nav>
-  {#if runtime.chatContext?.mode !== "control_plane"}<p>
-      Choose Control plane in the chat mode selector to question that chatbot.
+  {#if control && runtime.chatContext?.mode !== "control_plane"}<p>
+      Choose {control.label} in the chat mode selector to question that chatbot.
       This evidence context stays separate.
     </p>{/if}
   {#if pane === "semantic"}

@@ -28,6 +28,8 @@ export interface ModelOption {
 export interface ProviderOption {
   id: string;
   label: string;
+  description?: string;
+  badge?: string;
   models: ModelOption[];
   /** Authentication method expected (api_key, oauth2, none, etc.) */
   auth?: string;
@@ -101,8 +103,11 @@ export interface ChatAdapter {
   readonly catalogRefreshOnMount?: boolean;
   /** Refresh providers and read committed catalog choices; absent offline. */
   refreshProviders?(): Promise<ProviderOption[]>;
-  /** Fetch only the models offered for this provider in the current mode. */
-  modelsForProvider?(providerId: string, mode: ChatMode): Promise<ModelOption[]>;
+  /** Identity-scoped policy returned alongside the provider list. */
+  readonly pickerModes?: { id: ChatMode; label: string }[];
+  readonly canSelectModel?: boolean;
+  readModeModel?(mode: ChatMode): Promise<RouteSelection | null>;
+  modelsForProvider?(providerId: string): Promise<ModelOption[]>;
   /** Sealed UI surface purposes; absent means unknown: no takeover, everything else keeps working. */
   uiSurfaces?: UiSurfacePurposes;
   /** Generated application action; the door revalidates the target seal and grant. */

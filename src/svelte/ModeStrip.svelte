@@ -183,7 +183,10 @@
       generation++;
     };
   });
-  let current = $derived(CHAT_MODES.find((m) => m.id === context?.mode));
+  const modes = $derived((remote?.pickerModes ?? []).map(mode => ({
+    ...mode, hint: CHAT_MODES.find(entry => entry.id === mode.id)?.hint,
+  })));
+  let current = $derived(modes.find((m) => m.id === context?.mode));
   let readyProjects = $derived(projects.filter((p) => p.status === "ready"));
   let notebookId = $derived(
     context?.mode === "notebook_lm"
@@ -241,7 +244,7 @@
                 ? "notebook_lm"
                 : context!.mode;
           }}
-          >{#each CHAT_MODES as mode (mode.id)}<option
+          >{#each modes as mode (mode.id)}<option
               value={mode.id}
               title={mode.hint}>{mode.label}</option
             >{/each}</select

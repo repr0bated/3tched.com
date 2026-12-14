@@ -91,7 +91,7 @@ export async function loadCommittedCatalogRoute(
     if (error instanceof DoorError && error.code === "PERMISSION_DENIED") return null;
     throw error;
   }
-  const provider = providers.find((entry) => entry.provider_id === selected.provider && entry.configured && entry.enabled);
+  const provider = providers.find((entry) => entry.provider_id === selected.provider && entry.enabled);
   if (!provider || !selected.model) return null;
   return { selection: { providerId: selected.provider, modelId: selected.model }, bindingConfirmed: true };
 }

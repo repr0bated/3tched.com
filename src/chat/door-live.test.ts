@@ -26,7 +26,8 @@ describe.skipIf(!door || !identity)("live door", () => {
     const wantModel = modelParts.join("/");
     const provider = adapter.providers.find(p => p.id === (wantProvider || adapter.committedRoute?.providerId));
     if (!provider) throw new Error("Set OPDBUS_ROUTE to a configured provider/model.");
-    const models = await adapter.modelsForProvider!(provider.id, mode);
+    if (mode !== "personal" || !adapter.canSelectModel) throw new Error("Select an admitted Personal context first.");
+    const models = await adapter.modelsForProvider!(provider.id);
     const model = models.find(m => m.id === (wantModel || adapter.committedRoute?.modelId) && m.available !== false);
     if (!model) throw new Error("The requested model is not available.");
     const route = await adapter.selectRoute({ providerId: provider.id, modelId: model.id });

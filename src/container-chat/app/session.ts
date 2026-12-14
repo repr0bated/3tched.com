@@ -1,7 +1,7 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
 import { get, writable, readonly } from 'svelte/store';
 import { parseSurface, type PickerSurface } from '../shell/picker';
-import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerModels, type PickerOptions } from '../../chat/native-routing';
+import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
@@ -103,7 +103,7 @@ export class Session {
   private current = writable<Context | undefined>();
   readonly context = readonly(this.current);
   private contextRead?: Promise<Context>;
-  private pickerReads = new Map<'PickerOptions' | 'list' | Context, Promise<Record<string, unknown>>>();
+  private pickerReads = new Map<string | Context, Promise<Record<string, unknown>>>();
   private contextUnknown = false;
   private modelAccess?: Context;
   private unknownModels = new Set<ChatMode>();
@@ -298,11 +298,13 @@ export class Session {
   pickerCall(...[plugin, method, args = {}]:
     | ['threetched', 'PickerOptions']
     | ['threetched', 'PickerModels' | 'PickerSelection' | 'PickerSelect', Record<string, string>]
-    | ['project', 'get_context' | 'list']
+    | ['project', 'get_context']
     | ['project', 'select_context', Record<string, string>]) {
     // Rapid drawer toggles share only outstanding reads. A new project or
     // mode has a distinct context even when its mode name hasn't changed.
-    const key = method === 'PickerOptions' || method === 'list' ? method
+    const input: Record<string, string> = args;
+    const key = method === 'PickerOptions' ? method
+      : method === 'PickerModels' ? `PickerModels:${input.provider}`
       : method === 'PickerSelection' ? get(this.current) : undefined;
     if (!key) return this.dispatchPicker(plugin, method, args);
     const pending = this.pickerReads.get(key);
@@ -350,7 +352,7 @@ export class Session {
   }
 
   // A turn holds the selected context through the whole stream. Reads of
-  // projects, options and model bindings never take this lock.
+  // options and model bindings never take this lock.
   private async exclusive<T>(activity: Activity, run: () => Promise<T>): Promise<T> {
     if (get(this.activity)) throw new Error('Wait for the current turn or selection to finish.');
     this.activity.set(activity);
@@ -424,10 +426,10 @@ export class Session {
     return selection;
   }
 
-  async selectModel(choice: PickerChoice, options: PickerOptions, listing: PickerModels) {
+  async selectModel(choice: PickerChoice, options: PickerOptions) {
     const { mode, provider, model } = choice;
     const context = get(this.current);
-    if (this.contextUnknown || context?.mode !== mode || this.modelAccess !== context || !choiceInOptions(choice, options, listing)) {
+    if (this.contextUnknown || context?.mode !== mode || this.modelAccess !== context || !choiceInOptions(choice, options)) {
       throw new Error('Select an admitted mode, provider and model.');
     }
     return this.exclusive('model', async () => {

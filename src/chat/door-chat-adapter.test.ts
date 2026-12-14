@@ -34,7 +34,9 @@ const pickerOptions = {
     { id: "notebook_lm", label: "NotebookLM" },
     { id: "ui_render", label: "UI render" },
   ],
-  providers: [{ ref: "opencode", label: "OpenCode" }],
+  providers: [{ key: "opencode", label: "OpenCode" }],
+  help: "Provider list",
+  can_select: true,
 };
 
 const context = {
@@ -48,7 +50,7 @@ const context = {
   selected_agent: null,
 };
 
-function mockDoor() {
+function mockDoor(mode = "personal", canSelect = true) {
   const calls: Array<{ pluginId: string; methodName: string; capabilityId: string; args: unknown }> = [];
   vi.spyOn(PluginServiceClient.prototype, "callMethod").mockImplementation(
     (request: CallMethodRequest, options?: RpcOptions) => {
@@ -60,14 +62,14 @@ function mockDoor() {
         args,
       });
       if (request.pluginId === "project" && request.methodName === "get_context") {
-        return Promise.resolve({ response: envelope("get_context", context, "project"), headers: options?.meta }) as never;
+        return Promise.resolve({ response: envelope("get_context", { ...context, mode }, "project"), headers: options?.meta }) as never;
       }
       if (request.pluginId === "threetched" && request.methodName === "PickerOptions") {
-        return Promise.resolve({ response: envelope("PickerOptions", pickerOptions) }) as never;
+        return Promise.resolve({ response: envelope("PickerOptions", { ...pickerOptions, can_select: canSelect }) }) as never;
       }
       if (request.pluginId === "threetched" && request.methodName === "PickerModels") {
         return Promise.resolve({ response: envelope("PickerModels", {
-          mode: "personal", provider: "opencode", models: [{ id: "grok-4.7", available: true }],
+          provider: "opencode", models: ["grok-4.7"], live: true,
         }) }) as never;
       }
       if (request.pluginId === "threetched" && request.methodName === "PickerSelection") {
@@ -108,6 +110,14 @@ function sse() {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("door chat adapter", () => {
+  it.each(["control_plane", "accountability", "notebook_lm", "ui_render", "project", "personal"])(
+    "does not dispatch PickerSelect for a protected context or a missing grant (%s)", async mode => {
+      const calls = mockDoor(mode, mode !== "personal");
+      const adapter = await connectDoorChatAdapter(config);
+      await expect(adapter.selectRoute({ providerId: "opencode", modelId: "typed" })).rejects.toThrow("Personal");
+      expect(calls.some(call => call.methodName === "PickerSelect")).toBe(false);
+    },
+  );
   it("loads the picker and posts {id, messages, mode} without chat_router or chat_response", async () => {
     const calls = mockDoor();
     const fetch = vi.fn(async () => sse());
@@ -119,9 +129,9 @@ describe("door chat adapter", () => {
       expect(adapter.committedRoute).toEqual({ providerId: "opencode", modelId: "grok-4.7" });
       expect(adapter.routeInitiallyApplied).toBe(true);
       expect(calls.some(call => call.methodName === "PickerModels")).toBe(false);
-      await expect(adapter.modelsForProvider!("opencode", "personal")).resolves.toMatchObject([{ id: "grok-4.7" }]);
+      await expect(adapter.modelsForProvider!("opencode")).resolves.toMatchObject([{ id: "grok-4.7" }]);
       await expect(adapter.uiSurfaces.purposes()).resolves.toEqual({});
-      await expect(adapter.selectRoute({ providerId: "opencode.other", modelId: "grok-4.7" })).rejects.toThrow("not available");
+      await expect(adapter.selectRoute({ providerId: "opencode.other", modelId: "grok-4.7" })).rejects.toThrow("admitted provider");
       await expect(adapter.selectRoute({ providerId: "opencode", modelId: "grok-4.7" })).resolves.toEqual({
         providerId: "opencode",
         modelId: "grok-4.7",
@@ -153,6 +163,7 @@ describe("door chat adapter", () => {
     expect(calls.some((call) => removed.test(call.pluginId) || /config_patch|start_conversation|submit_turn|get_turn_response|list_providers|list_models/.test(call.methodName))).toBe(false);
     expect(calls.filter((call) => call.methodName === "PickerOptions").every((call) => call.capabilityId === PICKER_READ)).toBe(true);
     expect(calls.filter((call) => call.methodName === "PickerSelection").every((call) => call.capabilityId === PICKER_READ)).toBe(true);
+    expect(calls.filter(call => call.methodName === "PickerModels").map(call => call.args)).toEqual([{ provider: "opencode" }]);
     const selected = calls.filter((call) => call.methodName === "PickerSelect");
     expect(selected).toHaveLength(1);
     expect(selected[0]).toMatchObject({

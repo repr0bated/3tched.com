@@ -2,7 +2,7 @@ import { chatScopeKey } from "../../chat/chat-scope";
 import Harness from "../../test/fixtures/Harness.svelte";
 import { act, cleanup, fireEvent, render, screen } from "../../test/native";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ResolvedChatContext } from "../../chat/chat-mode";
+import { CHAT_MODES, type ResolvedChatContext } from "../../chat/chat-mode";
 import { createLocalChatAdapter } from "../../chat/local-chat-adapter";
 import type { DoorChatAdapter } from "../../chat/door-chat-adapter";
 import { antigravitySpec } from "./antigravity.pagespec";
@@ -44,6 +44,7 @@ describe("ChatOnly page spec", () => {
     const adapter = {
       ...createLocalChatAdapter(),
       kind: "remote",
+      pickerModes: CHAT_MODES,
       getChatContext: vi.fn().mockResolvedValue(personal),
       listProjects: vi.fn().mockResolvedValue([]),
       selectChatMode,
@@ -84,6 +85,7 @@ describe("ChatOnly page spec", () => {
     const adapter = {
       ...createLocalChatAdapter(),
       kind: "remote",
+      pickerModes: CHAT_MODES,
       getChatContext: vi.fn().mockResolvedValue(personal),
       listProjects: vi.fn().mockResolvedValue([]),
       selectChatMode: vi.fn().mockResolvedValue({ ...personal, mode: "control_plane" }),
@@ -102,6 +104,7 @@ describe("ChatOnly page spec", () => {
     const adapter = {
       ...createLocalChatAdapter(),
       kind: "remote",
+      pickerModes: CHAT_MODES,
       getChatContext: vi.fn().mockResolvedValue(personal),
       listProjects: vi.fn().mockResolvedValue([]),
       selectChatMode: vi.fn().mockImplementation(async ({ mode }: { mode: string }) => ({
@@ -143,6 +146,7 @@ describe("ChatOnly page spec", () => {
     const adapter = {
       ...createLocalChatAdapter(),
       kind: "remote",
+      pickerModes: CHAT_MODES,
       getChatContext: vi.fn().mockResolvedValue(personal),
       listProjects: vi.fn().mockResolvedValue([]),
       selectChatMode: vi.fn().mockImplementation(async ({ mode }: { mode: string }) => ({
@@ -173,6 +177,7 @@ it("refreshes the picker only on the explicit button without selecting a replace
   const adapter = {
     ...createLocalChatAdapter(),
     kind: "remote",
+    pickerModes: CHAT_MODES,
     providers: old,
     refreshProviders,
     selectRoute,

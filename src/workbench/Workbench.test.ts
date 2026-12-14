@@ -130,6 +130,7 @@ describe("identity workbench", () => {
     const selectChatMode = vi.fn(async ({ mode }: { mode: ResolvedChatContext["mode"] }) => ({ ...context, mode }));
     const adapter = {
       ...createLocalChatAdapter(), kind: "remote", submit,
+      pickerModes: [{ id: "control_plane", label: "Developer" }],
       getChatContext: vi.fn().mockResolvedValue(context), selectChatMode,
       listProjects: vi.fn().mockResolvedValue([]),
     } as unknown as DoorChatAdapter;

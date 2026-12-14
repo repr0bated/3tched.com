@@ -15,7 +15,7 @@ function mount(adapter: ChatAdapter, control = false) {
   return result;
 }
 function remote(overrides: Partial<DoorChatAdapter> = {}) {
-  return { ...createLocalChatAdapter(), kind: "remote", providers, selectRoute: vi.fn(async selection => selection), ...overrides } as DoorChatAdapter;
+  return { ...createLocalChatAdapter(), kind: "remote", providers, canSelectModel: true, selectRoute: vi.fn(async selection => selection), ...overrides } as DoorChatAdapter;
 }
 function pickTwo() {
   fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "two" } });
@@ -27,20 +27,12 @@ function expectNoApplyButtons() {
   expect(screen.queryByRole("button", { name: "Apply own model" })).not.toBeInTheDocument();
 }
 function protectedAdapter(overrides: Partial<DoorChatAdapter> = {}) {
-  let current: RouteSelection = { providerId: "one", modelId: "old" };
-  const mutate = vi.fn(async (selection: RouteSelection) => { current = selection; });
   const adapter = remote({
-    authorizeTask: vi.fn().mockResolvedValue(undefined),
-    controlPlane: {
-      access: vi.fn().mockResolvedValue("admin"),
-      current: vi.fn(async () => current),
-      set: vi.fn(async () => {
-        throw new Error("The owner changes that agent with the threetched CLI.");
-      }),
-    },
+    authorizeTask: vi.fn(),
+    controlPlane: { access: vi.fn(), current: vi.fn(), set: vi.fn() },
     ...overrides,
   });
-  return { adapter, mutate };
+  return { adapter };
 }
 afterEach(cleanup);
 
@@ -68,7 +60,7 @@ describe("the scaffold's catalog model picker", () => {
       providers: [{ ...providers[0], models: [{ ...providers[0].models[0], available: false }] }, providers[1]],
     });
     mount(adapter, control);
-    if (control) await screen.findByText("One / Old");
+    if (control) expect(screen.getByRole("status")).toHaveTextContent("Read-only");
     expect(screen.getByRole("option", { name: "Old (unavailable)" })).toBeDisabled();
     expectNoApplyButtons();
     await act(async () => fireEvent.focus(screen.getByRole("combobox", { name: "Provider" })));
@@ -150,7 +142,7 @@ describe("the scaffold's catalog model picker", () => {
     expect(adapter.selectRoute).toHaveBeenCalledExactlyOnceWith({ providerId: "two", modelId: "wanted" });
     const personalModels = optionValues("Model");
     fireEvent.click(screen.getByText("Control context"));
-    await screen.findByText("One / Old");
+    expect(screen.getByRole("status")).toHaveTextContent("Read-only");
     expect(optionValues("Provider")).toEqual(personalProviders);
     fireEvent.change(screen.getByRole("combobox", { name: "Provider" }), { target: { value: "two" } });
     await act(async () => {});
@@ -159,134 +151,55 @@ describe("the scaffold's catalog model picker", () => {
     expect(adapter.controlPlane.set).not.toHaveBeenCalled();
     expect(adapter.selectRoute).toHaveBeenCalledTimes(1);
   });
-  it("keeps an unmatched native current model truthful while offering real catalog choices", async () => {
-    const { adapter, mutate } = protectedAdapter();
-    vi.mocked(adapter.controlPlane.current).mockResolvedValue({ providerId: "custom.native", modelId: "native-model" });
-    mount(adapter, true);
-    expect(await screen.findByText("custom.native / native-model")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveValue("one");
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("old");
-    expect(screen.queryByRole("option", { name: /custom.native/ })).not.toBeInTheDocument();
-    expect(screen.queryByText("No models for this provider yet")).not.toBeInTheDocument();
-    expect(screen.getByText(/Current route is not in the shared catalog/)).toBeInTheDocument();
-    expectNoApplyButtons();
-    pickTwo();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Wanted" })).toBeInTheDocument();
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("custom.native / native-model");
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
-    expect(adapter.authorizeTask).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("threetched CLI");
-    expect(mutate).not.toHaveBeenCalled();
-  });
-  it("uses a known provider's catalog model when its current native model is unlisted", async () => {
-    const { adapter } = protectedAdapter();
-    vi.mocked(adapter.controlPlane.current).mockResolvedValue({ providerId: "two", modelId: "native-unlisted" });
-    mount(adapter, true);
-    expect(await screen.findByText("Two / native-unlisted")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveValue("two");
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("first");
-    expect(screen.queryByRole("option", { name: /native-unlisted/ })).not.toBeInTheDocument();
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-  });
-  it.each([
-    { current: { providerId: "custom.native", modelId: "native-model" }, label: "custom.native / native-model", provider: "one", model: "old" },
-    { current: { providerId: "two", modelId: "native-model" }, label: "Two / native-model", provider: "two", model: "first" },
-  ])("reconciles late catalog arrivals for $current.providerId without changing the agent", async ({ current, label, provider, model }) => {
-    const { adapter } = protectedAdapter({ providers: providers.map(provider => ({ ...provider, models: [] })) });
-    adapter.refreshProviders = vi.fn().mockResolvedValue(providers);
-    vi.mocked(adapter.controlPlane.current).mockResolvedValue(current);
-    mount(adapter, true);
-    await screen.findByText(label);
-    // Explicit refresh discovers models and rereads the protected current route.
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh models" })));
-    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveValue(provider);
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue(model);
-    expect(adapter.controlPlane.current).toHaveBeenCalledTimes(2);
-    pickTwo();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("threetched CLI");
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent(label);
-  });
-  it("falls back to a provider with actual models when the initial provider is empty", async () => {
-    const { adapter } = protectedAdapter({ providers: [{ ...providers[0], models: [] }, providers[1]] });
-    vi.mocked(adapter.controlPlane.current).mockResolvedValue({ providerId: "custom.native", modelId: "native-model" });
-    mount(adapter, true);
-    await screen.findByText("custom.native / native-model");
-    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveValue("two");
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("first");
-    expectNoApplyButtons();
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-  });
-  it("does not retarget Control Plane selection at the picker or an elevated patch", async () => {
-    const { adapter, mutate } = protectedAdapter(); mount(adapter, true);
-    await screen.findByText("One / Old");
-    expect(screen.getByRole("status")).toHaveTextContent("threetched CLI");
-    await act(async () => { pickTwo(); });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-    expect(adapter.authorizeTask).not.toHaveBeenCalled();
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
-    expect(mutate).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("threetched CLI");
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("One / Old");
-  });
-  it("does not apply an own-model Control Plane change from this surface", async () => {
-    const { adapter, mutate } = protectedAdapter();
-    vi.mocked(adapter.controlPlane.access).mockResolvedValue("self");
-    mount(adapter, true);
-    await screen.findByText("One / Old");
-    await act(async () => { pickTwo(); });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-    expect(adapter.authorizeTask).not.toHaveBeenCalled();
-    expect(adapter.selectRoute).not.toHaveBeenCalled();
-    expect(mutate).not.toHaveBeenCalled();
-  });
-
-  it("does not apply when authoritative access fails", async () => {
-    const { adapter } = protectedAdapter();
-    vi.mocked(adapter.controlPlane.access).mockRejectedValue(new Error("access unavailable"));
-    mount(adapter, true);
-    await screen.findByRole("alert");
-    await act(async () => { pickTwo(); });
-    expectNoApplyButtons();
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
-    expect(adapter.authorizeTask).not.toHaveBeenCalled();
-  });
-  it("refreshes Control Plane choices from the same dynamic catalog without changing the model", async () => {
-    const { adapter } = protectedAdapter();
-    const refreshed = [{ ...providers[0], models: [...providers[0].models, { id: "fresh", label: "New catalog model", detail: "" }] }, providers[1]];
-    adapter.refreshProviders = vi.fn().mockResolvedValue(refreshed);
-    mount(adapter, true); await screen.findByText("One / Old");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh models" })));
-    expect(screen.getByRole("option", { name: "New catalog model" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("old");
-    expect(adapter.controlPlane.set).not.toHaveBeenCalled();
+  it.each(["Control context", "Project context", "Personal context"])(
+    "allows browsing without writes or elevation in %s when selection is restricted", async context => {
+      const { adapter } = protectedAdapter({ canSelectModel: context !== "Personal context" });
+      mount(adapter);
+      fireEvent.click(screen.getByText(context));
+      await act(async () => { pickTwo(); });
+      expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("wanted");
+      expect(screen.getByRole("status")).toHaveTextContent("Read-only");
+      expect(adapter.selectRoute).not.toHaveBeenCalled();
+      expect(adapter.controlPlane.set).not.toHaveBeenCalled();
+      expect(adapter.authorizeTask).not.toHaveBeenCalled();
+    },
+  );
+  it("rereads the protected binding without replacing an unlisted model by the first suggestion", async () => {
+    const { adapter } = protectedAdapter({
+      readModeModel: vi.fn().mockResolvedValue({ providerId: "two", modelId: "native-unlisted" }),
+      modelsForProvider: vi.fn().mockResolvedValue(providers[1].models),
+    });
+    mount(adapter);
+    fireEvent.click(screen.getByText("Control context"));
+    await screen.findByText("Two / native-unlisted", { exact: false });
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("native-unlisted");
+    expect(screen.getByRole("button", { name: "Set model" })).toBeDisabled();
+    expect(adapter.readModeModel).toHaveBeenCalledWith("control_plane");
     expect(adapter.selectRoute).not.toHaveBeenCalled();
   });
-  it("waits for catalog refresh before rereading the Control Plane current selection", async () => {
-    const { adapter } = protectedAdapter();
-    let finishCatalog!: (providers: ChatAdapter["providers"]) => void;
-    adapter.refreshProviders = vi.fn(() => new Promise<ChatAdapter["providers"]>(resolve => { finishCatalog = resolve; }));
-    mount(adapter, true); await screen.findByText("One / Old");
-    expect(adapter.controlPlane.current).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
-    expect(adapter.controlPlane.current).toHaveBeenCalledTimes(1);
-    await act(async () => finishCatalog(providers));
-    expect(adapter.controlPlane.current).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("Current model").parentElement).toHaveTextContent("One / Old");
-  });
-  it("keeps a missing protected surface truthful without falling back to ordinary selection", () => {
-    const adapter = remote(); mount(adapter, true);
-    expect(screen.getByRole("status")).toHaveTextContent("unavailable through this identity's adapter");
+  it("does not keep a Personal binding on screen after a refused Developer read", async () => {
+    const { adapter } = protectedAdapter({
+      committedRoute: { providerId: "one", modelId: "old" }, routeInitiallyApplied: true,
+      readModeModel: vi.fn().mockRejectedValue(new Error("Binding denied")),
+      modelsForProvider: vi.fn().mockResolvedValue([]),
+    });
+    mount(adapter);
+    fireEvent.click(screen.getByText("Control context"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Binding denied");
+    expect(screen.queryByText("One / Old", { exact: false })).toBeNull();
+    expect(screen.getByRole("button", { name: "Set model" })).toBeDisabled();
     expect(adapter.selectRoute).not.toHaveBeenCalled();
-    expect(screen.getByRole("combobox", { name: "Provider" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Two" })).toBeInTheDocument();
-    expectNoApplyButtons();
+  });
+  it("keeps manual entry available when discovery fails without applying each keystroke", async () => {
+    const adapter = remote({ modelsForProvider: vi.fn().mockRejectedValue(new Error("Discovery offline")) });
+    mount(adapter);
+    fireEvent.click(screen.getByRole("combobox", { name: "Provider" }));
+    fireEvent.click(screen.getByRole("option", { name: "Two" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Discovery offline");
+    fireEvent.input(screen.getByRole("combobox", { name: "Model" }), { target: { value: "manually-typed" } });
+    expect(adapter.selectRoute).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Set model" })));
+    expect(adapter.selectRoute).toHaveBeenCalledExactlyOnceWith({ providerId: "two", modelId: "manually-typed" });
   });
   it("supports the catalog picker offline", async () => {
     const adapter = createLocalChatAdapter(); const fetch = vi.spyOn(globalThis, "fetch");

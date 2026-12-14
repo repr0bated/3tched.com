@@ -19,12 +19,11 @@ const options: PickerOptions = {
     { id: "personal", label: "Personal" },
     { id: "control_plane", label: "Control plane" },
   ],
-  providers: [{ ref: "opencode", label: "OpenCode" }],
+  providers: [{ key: "opencode", label: "OpenCode", badge: "configured" }],
+  can_select: true,
+  help: "Choose a provider",
 };
-const listing = {
-  mode: "personal" as const, provider: "opencode",
-  models: [{ id: "grok-4.7", available: true }, { id: "other", available: false }],
-};
+const listing = { provider: "opencode", live: true, models: ["grok-4.7", "other"] };
 
 function client(result: unknown) {
   const call = vi.fn().mockResolvedValue({ result });
@@ -48,17 +47,19 @@ describe("threetched picker", () => {
 
   it("rejects old agent aliases and mismatched catalog responses", () => {
     expect(() => parsePickerOptions({
-      ...options, providers: [{ ref: "opencode.go_accountability", label: "Go Accountability", models: ["old"] }],
+      ...options, providers: [{ key: "opencode.go_accountability", label: "Go Accountability" }],
     })).toThrow("invalid provider");
-    expect(() => parsePickerModels(listing, "personal", "other")).toThrow("did not match");
-    expect(() => parsePickerModels(listing, "ui_render", "opencode")).toThrow("did not match");
+    expect(() => parsePickerModels(listing, "other")).toThrow("did not match");
+    expect(() => parsePickerModels({ ...listing, models: [{ id: "old" }] }, "opencode")).toThrow("did not match");
   });
 
-  it("selects only a model offered for that provider", async () => {
+  it("sends a typed ID for an admitted provider even when discovery has no suggestions", async () => {
+    const offline = { provider: "opencode", live: false, models: [] };
+    expect(parsePickerModels(offline, "opencode")).toEqual(offline);
     const { call, client: door } = client({ mode: "personal", provider: "opencode", model: "grok-4.7" });
     await expect(commitPickerSelection(door, {
       mode: "personal", provider: "opencode", model: "grok-4.7",
-    }, options, listing)).resolves.toEqual({ mode: "personal", provider: "opencode", model: "grok-4.7" });
+    }, options)).resolves.toEqual({ mode: "personal", provider: "opencode", model: "grok-4.7" });
     expect(call).toHaveBeenCalledExactlyOnceWith(
       PICKER_PLUGIN,
       "PickerSelect",
@@ -68,14 +69,13 @@ describe("threetched picker", () => {
     expect(JSON.stringify(call.mock.calls[0][2])).not.toContain("providers.");
   });
 
-  it("refuses a different provider or an unavailable model before writing", async () => {
+  it("refuses an alias, an empty ID, a non-Personal choice or a missing grant before writing", async () => {
     const { call, client: door } = client(options);
-    await expect(commitPickerSelection(door, {
-      mode: "personal", provider: "opencode.other", model: "grok-4.7",
-    }, options, listing)).rejects.toThrow("not in the picker options");
-    await expect(commitPickerSelection(door, {
-      mode: "personal", provider: "opencode", model: "other",
-    }, options, listing)).rejects.toThrow("not in the picker options");
+    const choice = { mode: "personal", provider: "opencode", model: "typed-id" } as const;
+    await expect(commitPickerSelection(door, { ...choice, provider: "opencode.other" }, options)).rejects.toThrow("Personal");
+    await expect(commitPickerSelection(door, { ...choice, model: "" }, options)).rejects.toThrow("Personal");
+    await expect(commitPickerSelection(door, { ...choice, mode: "control_plane" }, options)).rejects.toThrow("Personal");
+    await expect(commitPickerSelection(door, choice, { ...options, can_select: false })).rejects.toThrow("Personal");
     expect(call).not.toHaveBeenCalled();
   });
 
