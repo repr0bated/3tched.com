@@ -39,10 +39,56 @@ function inner(r: Receipt): Record<string, unknown> {
   return (x.result as Record<string, unknown>) ?? x;
 }
 
+// Span a guest restart, but don't hammer a broken publication indefinitely.
+const MAX_RECONNECTS = 10;
+
+function waitForReconnect(attempt: number, signal?: AbortSignal): Promise<void> {
+  const delay = Math.min(250 * 2 ** (attempt - 1), 10_000);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(finish, delay);
+  function finish() {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', finish);
+    resolve();
+  }
+  if (signal?.aborted) finish();
+  else signal?.addEventListener('abort', finish, { once: true });
+  return promise;
+}
+
+function subscriptionCode(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+    ? error.code : 'UNKNOWN';
+}
+
+// Never put raw RPC messages, receipt details or metadata into the picker.
+function subscriptionFailure(error: unknown): string {
+  const code = subscriptionCode(error);
+  switch (code) {
+    case 'UNAUTHENTICATED':
+    case 'PERMISSION_DENIED':
+      return `Chat picker access denied (${code}). Check the session and renderer permissions.`;
+    case 'FAILED_PRECONDITION':
+      return `Chat picker unavailable (${code}). Check the mounted identity and sealed catalog.`;
+    case 'DATA_LOSS':
+    case 'UNAVAILABLE':
+    case 'DEADLINE_EXCEEDED':
+      return `Chat picker could not reconnect (${code}). Reload the page to try again.`;
+    case 'INTERNAL':
+    case 'RESOURCE_EXHAUSTED':
+    case 'CANCELLED':
+    case 'UNIMPLEMENTED':
+    case 'INVALID_ARGUMENT':
+      return `Chat picker subscription failed (${code}).`;
+    default:
+      return 'Chat picker subscription failed (UNKNOWN).';
+  }
+}
+
 /** Terminal feed conditions stop the feed; only these are retried (plugin-feeds.md). */
 export function isRetryable(error: unknown): boolean {
   if (error instanceof ReceiptError) return false;
-  const code = (error as { code?: string })?.code ?? '';
+  const code = subscriptionCode(error);
   return code === 'DATA_LOSS' || code === 'UNAVAILABLE' || code === 'DEADLINE_EXCEEDED';
 }
 
@@ -158,22 +204,22 @@ export class Session {
     // the arrival of the picker schema within the same hydration.
     let catalogGeneration = 0;
     let loadingCatalog = false;
+    let catalogRequested = false;
     const refreshCatalog = async () => {
-      catalogGeneration++;
-      this.currentCatalog.set({});
+      catalogRequested = true;
       if (loadingCatalog) return;
       loadingCatalog = true;
-      for (;;) {
+      while (catalogRequested) {
+        catalogRequested = false;
         const generation = catalogGeneration;
         const catalog = await this.readCatalog(signal);
         if (signal?.aborted) return;
-        if (generation !== catalogGeneration) continue;
-        loadingCatalog = false;
-        this.currentCatalog.set(catalog);
-        return;
+        if (generation === catalogGeneration) this.currentCatalog.set(catalog);
       }
+      loadingCatalog = false;
     };
-    let reload = false;
+    let retries = 0;
+    let failure: string | undefined;
     let received = false;
     const waiting = () => this.surface.set('Still waiting for the sealed chat picker schema…');
     let deadline = setTimeout(waiting, 60_000);
@@ -184,27 +230,21 @@ export class Session {
     };
     if (signal?.aborted) return stop();
     signal?.addEventListener('abort', stop, { once: true });
-    void refreshCatalog();
-    for (;;) {
-      const empty = this.reducer.reset();
-      if (reload) {
-        for (const listener of this.listeners) listener(empty);
-        this.replacePicker('Refreshing the sealed chat picker…');
-        received = false;
-        clearTimeout(deadline);
-        deadline = setTimeout(waiting, 60_000);
-      }
-      let again = false;
+    this.reducer.reset();
+    this.catalogHash = '';
+    this.currentCatalog.set({});
+    while (!signal?.aborted) {
+      void refreshCatalog();
+      let resealed = false;
       try {
-        if (signal?.aborted) break;
-        this.catalogHash = '';
         for await (const f of this.subscribeFeed([], signal)) {
           if (signal?.aborted) break;
+          // A partial initial snapshot is not evidence that the stream recovered.
+          if (f.kind === 'heartbeat' || f.kind === 'update') retries = 0;
           if (f.kind !== 'heartbeat') this.status = 'live';
           if (f.catalog_hash && !this.catalogHash) this.catalogHash = f.catalog_hash;
           else if (f.catalog_hash && f.catalog_hash !== this.catalogHash) {
-            again = true;
-            void refreshCatalog();
+            resealed = true;
             break;
           }
           // Only the pinned Subscribe stream can supply host controls.
@@ -220,21 +260,38 @@ export class Session {
           }
           this.applyFrame(f);
         }
-      } catch (e) {
-        if (!signal?.aborted) {
-          again = isRetryable(e);
-          if (again) void refreshCatalog();
-          else this.status = 'error';
+        if (!resealed) break;
+      } catch (error) {
+        if (signal?.aborted) break;
+        if (!isRetryable(error) || retries >= MAX_RECONNECTS) {
+          failure = subscriptionFailure(error);
+          break;
         }
+        retries++;
       }
-      if (!again || signal?.aborted) break;
-      reload = true;
+      if (signal?.aborted) break;
+      clearTimeout(deadline);
+      this.status = 'connecting';
+      this.catalogHash = '';
+      // Retire stale results immediately, but don't dispatch reads during backoff.
+      catalogGeneration++;
+      catalogRequested = false;
+      this.currentCatalog.set({});
+      const empty = this.reducer.reset();
+      for (const listener of this.listeners) listener(empty);
+      this.replacePicker(resealed ? 'Refreshing the sealed chat picker…' :
+        `Reconnecting the chat picker (${retries}/${MAX_RECONNECTS})…`);
+      received = false;
+      if (!resealed) await waitForReconnect(retries, signal);
+      if (signal?.aborted) break;
+      deadline = setTimeout(waiting, 60_000);
     }
     signal?.removeEventListener('abort', stop);
     if (signal?.aborted) return;
-    if (this.status === 'error') {
+    if (failure) {
       clearTimeout(deadline);
-      this.replacePicker('Chat picker subscription failed.');
+      this.status = 'error';
+      this.replacePicker(failure);
     } else stop();
   }
 

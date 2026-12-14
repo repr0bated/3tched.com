@@ -1,4 +1,5 @@
 import { GrpcWebFetchTransport } from '@protobuf-ts/grpcweb-transport';
+import { RpcError } from '@protobuf-ts/runtime-rpc';
 import type { JsonValue } from '@protobuf-ts/runtime';
 import { Value } from '../../grpc/gen/google/protobuf/struct';
 import { ChangeType, StateFrameKind, type StateChange } from '../../grpc/gen/operation';
@@ -28,6 +29,29 @@ export interface DoorOptions {
   baseUrl: string;
   timeoutMs?: number;
 }
+
+// protobuf-ts otherwise folds both fetch failures and malformed protocol data
+// into INTERNAL. Classify only network failures, before the decoder sees them.
+const subscriptionFetch: typeof fetch = async (input, init) => {
+  const interrupted = (error: unknown): never => {
+    if (!init?.signal?.aborted && (error instanceof TypeError ||
+        (error instanceof DOMException && error.name === 'NetworkError'))) {
+      throw new RpcError('Subscription connection interrupted', 'UNAVAILABLE');
+    }
+    throw error;
+  };
+  const response = await globalThis.fetch(input, init).catch(interrupted);
+  if (!response.ok || !response.body) return response;
+  const reader = response.body.getReader();
+  return new Response(new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = await reader.read().catch(interrupted);
+      if (chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+    cancel: reason => reader.cancel(reason)
+  }), response);
+};
 
 export function createDoor(opts: DoorOptions) {
   const transport = new GrpcWebFetchTransport({ baseUrl: opts.baseUrl, format: 'binary', fetchInit: { credentials: 'omit' } });
@@ -75,11 +99,21 @@ export function createDoor(opts: DoorOptions) {
 
   /** Subscribe first, then hydration and live frames, mapped for the reducer. Never polls. */
   async function* subscribe(pluginIds: string[] = [], signal?: AbortSignal): AsyncGenerator<Frame> {
-    const call = state.subscribe(
-      { pluginIds, pathPatterns: [], tags: [], includeInitialState: true, includeSchema: true },
-      { abort: signal }
-    );
-    for await (const c of call.responses) yield toFrame(c);
+    const controller = new AbortController();
+    const options = {
+      abort: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+      fetch: subscriptionFetch
+    };
+    try {
+      const call = state.subscribe(
+        { pluginIds, pathPatterns: [], tags: [], includeInitialState: true, includeSchema: true },
+        options
+      );
+      for await (const c of call.responses) yield toFrame(c);
+    } finally {
+      // Also release the old mounted cursor when the catalog changes mid-feed.
+      controller.abort();
+    }
   }
 
   return { door, subscribe };

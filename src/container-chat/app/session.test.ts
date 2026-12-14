@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { expect, it, vi } from 'vitest';
 import type { PickerOptions } from '../../chat/native-routing';
+import { createDoor } from '../door/client';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
 import { Session } from './session';
 
@@ -74,6 +75,96 @@ it('coalesces reseals behind one catalog read without starving chat or publishin
     reseal.resolve();
     end.resolve();
     unsubscribe();
+  }
+});
+
+it('reconnects after a dropped response body but stops on an invalid gRPC response', async () => {
+  vi.useFakeTimers();
+  const fetch = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError('connection reset')); }
+    }), { headers: { 'content-type': 'application/grpc-web+proto' } }))
+    .mockRejectedValueOnce(new TypeError('connection refused'))
+    .mockResolvedValueOnce(new Response('bad response', { headers: { 'content-type': 'text/html' } }));
+  try {
+    const { subscribe } = createDoor({ baseUrl: 'https://example.test' });
+    const methods: string[] = [];
+    const session = new Session({
+      async callMethod(_plugin, method) {
+        methods.push(method);
+        return completed({ components: [{ name: 'Text', props_schema: {} }] });
+      }
+    }, subscribe);
+    const feed = session.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(get(session.picker)).toMatch(/reconnect/i);
+    await vi.runAllTimersAsync();
+    await feed;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(methods).toEqual(['list_components', 'list_components', 'list_components']);
+    expect(session.status).toBe('error');
+    expect(get(session.picker)).toContain('INTERNAL');
+  } finally {
+    fetch.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('cancels a pending reconnect on unmount without reloading the catalog', async () => {
+  vi.useFakeTimers();
+  const abort = new AbortController();
+  const callMethod = vi.fn<Door['callMethod']>().mockResolvedValue(completed({ components: [] }));
+  const subscribe = vi.fn(() => { throw Object.assign(new Error('offline'), { code: 'UNAVAILABLE' }); });
+  try {
+    const session = new Session({ callMethod }, subscribe);
+    const feed = session.run(abort.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get(session.picker)).toMatch(/reconnect/i);
+    abort.abort();
+    await feed;
+    expect(session.status).toBe('stopped');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(callMethod.mock.calls.map(([, method]) => method)).toEqual(['list_components']);
+  } finally {
+    abort.abort();
+    vi.useRealTimers();
+  }
+});
+
+it('stops on an authorization failure without exposing private error text', async () => {
+  const subscribe = vi.fn(() => {
+    throw Object.assign(new Error('private backend detail'), { code: 'PERMISSION_DENIED' });
+  });
+  const session = new Session({ callMethod: async () => completed({}) }, subscribe);
+  await session.run();
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  expect(get(session.picker)).toContain('PERMISSION_DENIED');
+  expect(get(session.picker)).not.toContain('private backend detail');
+});
+
+it('bounds retries even when each interrupted hydration delivered initial frames', async () => {
+  vi.useFakeTimers();
+  let opens = 0;
+  try {
+    const session = new Session({ callMethod: async () => completed({}) }, async function* () {
+      if (++opens > 20) throw new Error('Unbounded retry');
+      yield { kind: 'initial', plugin_id: 'project', object_path: '/', state_generation: 1n, catalog_hash: 'cat' };
+      throw Object.assign(new Error('lost cursor'), { code: 'DATA_LOSS' });
+    });
+    const feed = session.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opens).toBe(1);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(opens).toBeGreaterThan(1);
+    expect(session.status).toBe('connecting');
+    await vi.runAllTimersAsync();
+    await feed;
+    expect(get(session.picker)).toContain('DATA_LOSS');
+    expect(session.status).toBe('error');
+  } finally {
+    vi.useRealTimers();
   }
 });
 
