@@ -1,9 +1,10 @@
 import type { DoorClient } from "../grpc/door";
-import { loadPickerOptions, type PickerOptions } from "./native-routing";
+import type { ChatMode } from "./chat-mode";
+import { loadPickerModels, loadPickerOptions, type PickerOptions } from "./native-routing";
 
 export interface CatalogProvider {
   provider_id: string;
-  /** Profile reference family.alias. This is the picker ref, not a config path. */
+  /** Native ZeroClaw family ID, never a credential-bearing profile reference. */
   native_provider_id?: string | null;
   inference_url_prefix?: string | null;
   name?: string | null;
@@ -49,16 +50,7 @@ export function catalogFromPicker(options: PickerOptions): { providers: CatalogP
     status: "ok",
     control_plane_profiles: [],
   }));
-  const models: CatalogModel[] = options.providers.flatMap((provider) =>
-    provider.models.map((model) => ({
-      provider_id: provider.ref,
-      model_id: model,
-      native_provider_id: provider.ref,
-      name: model,
-      available: true,
-    })),
-  );
-  return { providers, models };
+  return { providers, models: [] };
 }
 
 /**
@@ -71,21 +63,24 @@ export async function refreshCatalog(client: DoorClient, assertCurrent?: () => v
   return { ...listed, refreshError: null };
 }
 
-/** Providers and model ids from PickerOptions. Nothing is offered that the call did not return. */
+/** Read providers only. A model list belongs to a single provider and mode. */
 export async function listCatalog(
   client: DoorClient,
-  options?: { models?: boolean; assertCurrent?: () => void },
+  options?: { assertCurrent?: () => void },
 ): Promise<{ providers: CatalogProvider[]; models: CatalogModel[] }> {
   options?.assertCurrent?.();
   const picker = await loadPickerOptions(client);
   options?.assertCurrent?.();
-  const listed = catalogFromPicker(picker);
-  if (options?.models === false) return { providers: listed.providers, models: [] };
-  return listed;
+  return catalogFromPicker(picker);
 }
 
-/** Model ids stored for one profile reference. */
-export async function listProviderModels(client: DoorClient, providerId: string): Promise<CatalogModel[]> {
-  const { models } = await listCatalog(client);
-  return models.filter((model) => model.provider_id === providerId);
+export async function listProviderModels(client: DoorClient, providerId: string, mode: ChatMode): Promise<CatalogModel[]> {
+  const { models } = await loadPickerModels(client, mode, providerId);
+  return models.map(({ id, available }) => ({
+    provider_id: providerId,
+    native_provider_id: providerId,
+    model_id: id,
+    name: id,
+    available,
+  }));
 }

@@ -9,9 +9,10 @@ const personal = { mode: 'personal', allowed_modes: ['personal', 'project'] };
 const project = { ...personal, mode: 'project', project_id: 'p1' };
 const offered: PickerOptions = {
   modes: [{ id: 'project', label: 'Project' }],
-  providers: [{ ref: 'family.profile', label: 'Profile', models: ['configured'] }]
+  providers: [{ ref: 'family', label: 'Family' }]
 };
-const binding = { mode: 'project', provider: 'family.profile', model: 'configured' } as const;
+const binding = { mode: 'project', provider: 'family', model: 'configured' } as const;
+const listing = { mode: binding.mode, provider: binding.provider, models: [{ id: binding.model, available: true }] };
 const completed = (result: unknown): Receipt => ({ outcome: 'completed', result });
 
 function setup() {
@@ -226,7 +227,7 @@ it('ignores a late binding for the previous project and keeps an explicitly unbo
   await expect(session.readSelection('project', offered)).resolves.toEqual(unbound);
   previous.resolve(completed(binding));
   await expect(stale).rejects.toThrow();
-  await expect(session.selectModel(binding, offered)).resolves.toEqual(binding);
+  await expect(session.selectModel(binding, offered, listing)).resolves.toEqual(binding);
 });
 
 it('does not interpret a refused binding read as permission to set a model', async () => {
@@ -235,7 +236,7 @@ it('does not interpret a refused binding read as permission to set a model', asy
     .mockRejectedValueOnce(new ReceiptError({ outcome: 'refused' }, 'Not owned'));
   await session.readContext();
   await expect(session.readSelection('project', offered)).rejects.toThrow('Not owned');
-  await expect(session.selectModel(binding, offered)).rejects.toThrow();
+  await expect(session.selectModel(binding, offered, listing)).rejects.toThrow();
   expect(callMethod).toHaveBeenCalledTimes(2);
   await expect(session.turnMode()).resolves.toBe('project');
 });

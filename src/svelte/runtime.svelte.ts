@@ -19,7 +19,14 @@ import type { ChatRuntime } from "./chat-session";
 
 export class Runtime {
   readonly adapter: ChatAdapter;
-  providers = $state.raw<ProviderOption[]>([]);
+  private providerCatalog = $state.raw<ProviderOption[]>([]);
+  private listed = $state.raw<ProviderOption | null>(null);
+  providers = $derived.by(() => {
+    const listed = this.listed;
+    return listed
+      ? this.providerCatalog.map(provider => provider.id === listed.id ? listed : provider)
+      : this.providerCatalog;
+  });
   chatContext = $state.raw<ResolvedChatContext | null>(null);
   route = $state.raw<RouteSelection>({ providerId: "", modelId: "" });
   routeConfirmed = $state(false);
@@ -47,7 +54,7 @@ export class Runtime {
   private catalogRead: Promise<void> | null = null;
   constructor(adapter: ChatAdapter) {
     this.adapter = adapter;
-    this.providers = adapter.providers;
+    this.providerCatalog = adapter.providers;
     this.catalogError = adapter.catalogError ?? null;
     this.routeReadError = adapter.initialRouteError ?? null;
     if (adapter.uiSurfaces) {
@@ -56,7 +63,7 @@ export class Runtime {
         "/models": "vite, svelte-kit, json-render, ai-sdk, chat-sdk",
       };
     }
-    const fallback = {
+    const fallback = adapter.modelsForProvider ? { providerId: "", modelId: "" } : {
       providerId: adapter.providers[0]?.id ?? "",
       modelId: adapter.providers[0]?.models[0]?.id ?? "",
     };
@@ -168,6 +175,21 @@ export class Runtime {
       clearCanvas: () => { this.canvases.delete(scope); },
     };
   }
+  observeProvider(id: string) {
+    if (!this.adapter.modelsForProvider) return;
+    this.listed = null;
+    const provider = this.providerCatalog.find(entry => entry.id === id);
+    const context = this.chatContext;
+    if (!provider || !context) return;
+    let cancelled = false;
+    this.catalogError = null;
+    void this.adapter.modelsForProvider(id, context.mode).then(models => {
+      if (!cancelled && !this.disposed) this.listed = { ...provider, models };
+    }, error => {
+      if (!cancelled && !this.disposed) this.catalogError = error instanceof Error ? error.message : "Models unavailable.";
+    });
+    return () => { cancelled = true; };
+  }
   refreshProviders = (): Promise<void> => {
     if (!this.adapter.refreshProviders || this.disposed)
       return Promise.resolve();
@@ -178,7 +200,7 @@ export class Runtime {
       .refreshProviders()
       .then((next) => {
         if (!this.disposed) {
-          this.providers = next;
+          this.providerCatalog = next;
           this.catalogError = this.adapter.catalogError ?? null;
         }
       })

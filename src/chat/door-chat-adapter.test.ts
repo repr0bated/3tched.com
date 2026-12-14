@@ -34,7 +34,7 @@ const pickerOptions = {
     { id: "notebook_lm", label: "NotebookLM" },
     { id: "ui_render", label: "UI render" },
   ],
-  providers: [{ ref: "opencode.go_dashboard", label: "Go dashboard", models: ["grok-4.7"] }],
+  providers: [{ ref: "opencode", label: "OpenCode" }],
 };
 
 const context = {
@@ -65,11 +65,16 @@ function mockDoor() {
       if (request.pluginId === "threetched" && request.methodName === "PickerOptions") {
         return Promise.resolve({ response: envelope("PickerOptions", pickerOptions) }) as never;
       }
+      if (request.pluginId === "threetched" && request.methodName === "PickerModels") {
+        return Promise.resolve({ response: envelope("PickerModels", {
+          mode: "personal", provider: "opencode", models: [{ id: "grok-4.7", available: true }],
+        }) }) as never;
+      }
       if (request.pluginId === "threetched" && request.methodName === "PickerSelection") {
         const mode = args && typeof args === "object" && "mode" in args && typeof args.mode === "string" ? args.mode : undefined;
         return Promise.resolve({ response: envelope("PickerSelection", {
           mode,
-          provider: "opencode.go_dashboard",
+          provider: "opencode",
           model: "grok-4.7",
         }) }) as never;
       }
@@ -110,20 +115,22 @@ describe("door chat adapter", () => {
     globalThis.fetch = fetch as typeof fetch;
     try {
       const adapter = await connectDoorChatAdapter(config);
-      expect(adapter.providers.map((provider) => provider.id)).toEqual(["opencode.go_dashboard"]);
-      expect(adapter.committedRoute).toEqual({ providerId: "opencode.go_dashboard", modelId: "grok-4.7" });
+      expect(adapter.providers.map((provider) => provider.id)).toEqual(["opencode"]);
+      expect(adapter.committedRoute).toEqual({ providerId: "opencode", modelId: "grok-4.7" });
       expect(adapter.routeInitiallyApplied).toBe(true);
+      expect(calls.some(call => call.methodName === "PickerModels")).toBe(false);
+      await expect(adapter.modelsForProvider!("opencode", "personal")).resolves.toMatchObject([{ id: "grok-4.7" }]);
       await expect(adapter.uiSurfaces.purposes()).resolves.toEqual({});
       await expect(adapter.selectRoute({ providerId: "opencode.other", modelId: "grok-4.7" })).rejects.toThrow("not available");
-      await expect(adapter.selectRoute({ providerId: "opencode.go_dashboard", modelId: "grok-4.7" })).resolves.toEqual({
-        providerId: "opencode.go_dashboard",
+      await expect(adapter.selectRoute({ providerId: "opencode", modelId: "grok-4.7" })).resolves.toEqual({
+        providerId: "opencode",
         modelId: "grok-4.7",
       });
       const reply = await adapter.submit({
         id: CONVERSATION,
         message: "Hello",
         history: [],
-        route: { providerId: "opencode.go_dashboard", modelId: "grok-4.7" },
+        route: { providerId: "opencode", modelId: "grok-4.7" },
         mode: "project",
       });
       expect(reply.message.content).toContain("answer");
@@ -131,11 +138,11 @@ describe("door chat adapter", () => {
         id: CONVERSATION,
         message: "Again",
         history: [],
-        route: { providerId: "opencode.go_dashboard", modelId: "grok-4.7" },
+        route: { providerId: "opencode", modelId: "grok-4.7" },
         mode: "project",
       });
       await expect(adapter.controlPlane.set(
-        { providerId: "opencode.go_dashboard", modelId: "grok-4.7" },
+        { providerId: "opencode", modelId: "grok-4.7" },
         vi.fn(),
       )).rejects.toThrow("threetched CLI");
     } finally {
@@ -151,7 +158,7 @@ describe("door chat adapter", () => {
     expect(selected[0]).toMatchObject({
       pluginId: "threetched",
       capabilityId: PICKER_SELECT,
-      args: { mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7" },
+      args: { mode: "personal", provider: "opencode", model: "grok-4.7" },
     });
     expect(JSON.stringify(calls)).not.toContain("providers.");
 

@@ -7,7 +7,7 @@
   // Deliberately separate from the canvas and gallery registry: generated views
   // cannot mount this control or reach the host's session.
   const catalog = defineCatalog(schema, { components: {
-    PickerControls: { props: pickerProps, description: 'Select the current chat mode, project, provider profile and model.' }
+    PickerControls: { props: pickerProps, description: 'Select the current chat mode, project, provider and model.' }
   }, actions: {} });
   const { registry } = defineRegistry(catalog, { components: { PickerControls } });
 </script>

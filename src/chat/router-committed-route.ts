@@ -69,12 +69,12 @@ export function mapObservedRouterToCatalog(
 
 /**
  * Read the picker selection for the session's current mode.
- * A profile the options catalog did not return stays unselected.
+ * A completed selection receipt confirms the existing binding independently
+ * of whether the provider is currently responding to model discovery.
  */
 export async function loadCommittedCatalogRoute(
   client: DoorClient,
   providers: CatalogProvider[],
-  models: CatalogModel[],
 ): Promise<{ selection: RouteSelection; bindingConfirmed: boolean } | null> {
   let mode: unknown;
   try {
@@ -92,7 +92,6 @@ export async function loadCommittedCatalogRoute(
     throw error;
   }
   const provider = providers.find((entry) => entry.provider_id === selected.provider && entry.configured && entry.enabled);
-  const model = models.find((entry) => entry.provider_id === selected.provider && entry.model_id === selected.model && entry.available);
-  if (!provider || !model) return null;
+  if (!provider || !selected.model) return null;
   return { selection: { providerId: selected.provider, modelId: selected.model }, bindingConfirmed: true };
 }

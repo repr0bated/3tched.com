@@ -23,7 +23,8 @@
     error = $state<string | null>(null),
     attempt = $state.raw<RouteSelection | null>(null);
   let draft = $derived(
-    catalogDraft(runtime.providers, edited ? selection : current, selection),
+    adapter.modelsForProvider ? (edited ? selection : current ?? selection)
+      : catalogDraft(runtime.providers, edited ? selection : current, selection),
   );
   let currentInCatalog = $derived(
     current &&

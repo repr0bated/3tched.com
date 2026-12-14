@@ -21,19 +21,20 @@ describe.skipIf(!door || !identity)("live door", () => {
   it("loads the router catalog and completes one chat turn", async () => {
     const adapter = await connectDoorChatAdapter({ url: door!, identity: identity! });
     expect(adapter.providers.length).toBeGreaterThan(0);
-    for (const provider of adapter.providers) {
-      console.info("[live door] provider", provider.id, provider.models.map((m) => `${m.id} (${m.detail})`));
-    }
-
-    // OPDBUS_ROUTE=provider/model overrides the default first-listed route.
-    const [wantProvider, wantModel] = (process.env.OPDBUS_ROUTE ?? "").split("/", 2);
-    const provider = adapter.providers.find((p) => p.id === wantProvider) ?? adapter.providers[0];
-    const model = provider.models.find((m) => m.id === wantModel) ?? provider.models[0];
+    const { mode } = await adapter.getChatContext();
+    const [wantProvider, ...modelParts] = (process.env.OPDBUS_ROUTE ?? "").split("/");
+    const wantModel = modelParts.join("/");
+    const provider = adapter.providers.find(p => p.id === (wantProvider || adapter.committedRoute?.providerId));
+    if (!provider) throw new Error("Set OPDBUS_ROUTE to a configured provider/model.");
+    const models = await adapter.modelsForProvider!(provider.id, mode);
+    const model = models.find(m => m.id === (wantModel || adapter.committedRoute?.modelId) && m.available !== false);
+    if (!model) throw new Error("The requested model is not available.");
     const route = await adapter.selectRoute({ providerId: provider.id, modelId: model.id });
     expect(route.providerId).toBe(provider.id);
 
     const response = await adapter.submit({
       id: crypto.randomUUID(),
+      mode,
       message: "Reply with the single word: ready",
       history: [{ id: "u1", role: "user", content: "Reply with the single word: ready" }],
       route,

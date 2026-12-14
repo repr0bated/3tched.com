@@ -35,7 +35,7 @@ import type {
 import { DoorClient, DoorError, type DoorConfig } from "../grpc/door";
 import { PluginFeedStore } from "../grpc/plugin-feeds";
 import type { UIMessage } from "ai";
-import { listCatalog, refreshCatalog, type CatalogModel, type CatalogProvider, type RefreshedCatalog } from "./model-catalog";
+import { listCatalog, listProviderModels, refreshCatalog, type CatalogModel, type CatalogProvider, type RefreshedCatalog } from "./model-catalog";
 import { uiGallery, type UiGallery } from "./ui-gallery";
 import {
   authorizeTask,
@@ -43,7 +43,7 @@ import {
   setControlPlaneModel,
   type ControlPlaneModelAccess,
 } from "./control-plane-model";
-import { choiceInOptions, commitPickerSelection, loadPickerOptions } from "./native-routing";
+import { choiceInOptions, commitPickerSelection, loadPickerModels, loadPickerOptions } from "./native-routing";
 import { loadCommittedCatalogRoute } from "./router-committed-route";
 import type { CommittedCatalogRoute } from "./router-committed-route";
 import { collectDoorChatReply, doorChatApi, doorChatTransport } from "./door-chat-http";
@@ -204,7 +204,7 @@ export async function connectDoorChatAdapter(
   let committed: CommittedCatalogRoute | null = null;
   let initialRouteError: string | null = null;
   try {
-    committed = await loadCommittedCatalogRoute(client, catalog.providers, catalog.models);
+    committed = await loadCommittedCatalogRoute(client, catalog.providers);
   } catch (error) {
     // A failed picker read must not hide options already returned. Keep the
     // route unconfirmed and do not replay the failed operation.
@@ -249,6 +249,17 @@ export async function connectDoorChatAdapter(
       },
     },
     get providers() { return providers; },
+    async modelsForProvider(id, mode) {
+      const provider = catalog.providers.find(entry => entry.provider_id === id);
+      if (!provider) throw new Error("Provider is not in the ZeroClaw catalog.");
+      const generation = identityGeneration;
+      const context = contextGeneration;
+      const models = await listProviderModels(client, id, mode);
+      if (generation !== identityGeneration || context !== contextGeneration) {
+        throw new DoorError("CANCELLED", "Model selection context changed during discovery.");
+      }
+      return catalogOptions([provider], models)[0].models;
+    },
     refreshProviders: () => {
       // Consume the startup request even on failure/unknown outcome. A remount
       // must not replay a refresh; explicit refreshes still share one promise.
@@ -359,10 +370,17 @@ export async function connectDoorChatAdapter(
         throw new Error("Model selection context changed before Apply.");
       }
       const choice = { mode: chatContext.mode, provider: selection.providerId, model: selection.modelId };
-      if (!choiceInOptions(choice, options)) {
+      if (!options.providers.some(entry => entry.ref === choice.provider)) {
+        throw new Error("That provider is not available.");
+      }
+      const listing = await loadPickerModels(client, choice.mode, choice.provider);
+      if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
+        throw new Error("Model selection context changed before Apply.");
+      }
+      if (!choiceInOptions(choice, options, listing)) {
         throw new Error(`The catalog model ${selection.providerId} / ${selection.modelId} is not available. Refresh models and choose an available model.`);
       }
-      const committed = await commitPickerSelection(client, choice, options);
+      const committed = await commitPickerSelection(client, choice, options, listing);
       if (generation !== selectionGeneration || contextAtStart !== contextGeneration) {
         throw new Error("Model selection context changed before confirmation.");
       }

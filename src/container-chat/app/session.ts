@@ -1,7 +1,7 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
 import { get, writable, readonly } from 'svelte/store';
 import { parseSurface, type PickerSurface } from '../shell/picker';
-import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
+import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerModels, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
@@ -297,7 +297,7 @@ export class Session {
 
   pickerCall(...[plugin, method, args = {}]:
     | ['threetched', 'PickerOptions']
-    | ['threetched', 'PickerSelection' | 'PickerSelect', Record<string, string>]
+    | ['threetched', 'PickerModels' | 'PickerSelection' | 'PickerSelect', Record<string, string>]
     | ['project', 'get_context' | 'list']
     | ['project', 'select_context', Record<string, string>]) {
     // Rapid drawer toggles share only outstanding reads. A new project or
@@ -424,11 +424,11 @@ export class Session {
     return selection;
   }
 
-  async selectModel(choice: PickerChoice, options: PickerOptions) {
+  async selectModel(choice: PickerChoice, options: PickerOptions, listing: PickerModels) {
     const { mode, provider, model } = choice;
     const context = get(this.current);
-    if (this.contextUnknown || context?.mode !== mode || this.modelAccess !== context || !choiceInOptions(choice, options)) {
-      throw new Error('Select an admitted mode, profile and model.');
+    if (this.contextUnknown || context?.mode !== mode || this.modelAccess !== context || !choiceInOptions(choice, options, listing)) {
+      throw new Error('Select an admitted mode, provider and model.');
     }
     return this.exclusive('model', async () => {
       try {

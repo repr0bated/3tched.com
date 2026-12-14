@@ -5,7 +5,7 @@ import { PICKER_PLUGIN, PICKER_READ } from "./native-routing";
 
 const options = {
   modes: [{ id: "personal", label: "Personal" }],
-  providers: [{ ref: "opencode.go_dashboard", label: "Go dashboard", models: ["grok-4.7", "grok-3"] }],
+  providers: [{ ref: "opencode", label: "OpenCode" }],
 };
 
 function clientWith(call: unknown) {
@@ -13,12 +13,12 @@ function clientWith(call: unknown) {
 }
 
 describe("picker catalog", () => {
-  it("lists only the profiles and model ids PickerOptions returned", async () => {
+  it("lists providers without prefetching models", async () => {
     const call = vi.fn().mockResolvedValue({ result: options });
     const listed = await listCatalog(clientWith(call));
     expect(call).toHaveBeenCalledExactlyOnceWith(PICKER_PLUGIN, "PickerOptions", {}, PICKER_READ);
-    expect(listed.providers.map((provider) => provider.provider_id)).toEqual(["opencode.go_dashboard"]);
-    expect(listed.models.map((model) => model.model_id)).toEqual(["grok-4.7", "grok-3"]);
+    expect(listed.providers.map((provider) => provider.provider_id)).toEqual(["opencode"]);
+    expect(listed.models).toEqual([]);
     expect(JSON.stringify(call.mock.calls)).not.toContain("providers.");
   });
 
@@ -31,12 +31,15 @@ describe("picker catalog", () => {
     expect(refreshed.providers).toHaveLength(1);
   });
 
-  it("filters one profile's model ids from the same options list", async () => {
-    const call = vi.fn().mockResolvedValue({ result: options });
-    await expect(listProviderModels(clientWith(call), "opencode.go_dashboard")).resolves.toEqual([
-      expect.objectContaining({ provider_id: "opencode.go_dashboard", model_id: "grok-4.7", available: true }),
-      expect.objectContaining({ provider_id: "opencode.go_dashboard", model_id: "grok-3", available: true }),
+  it("loads the requested provider's models and preserves unavailable entries", async () => {
+    const args = { mode: "personal", provider: "opencode" };
+    const call = vi.fn().mockResolvedValue({ result: {
+      ...args, models: [{ id: "grok-4.7", available: true }, { id: "grok-3", available: false }],
+    } });
+    await expect(listProviderModels(clientWith(call), "opencode", "personal")).resolves.toEqual([
+      expect.objectContaining({ provider_id: "opencode", model_id: "grok-4.7", available: true }),
+      expect.objectContaining({ provider_id: "opencode", model_id: "grok-3", available: false }),
     ]);
-    await expect(listProviderModels(clientWith(call), "opencode.other")).resolves.toEqual([]);
+    expect(call).toHaveBeenCalledExactlyOnceWith(PICKER_PLUGIN, "PickerModels", args, PICKER_READ);
   });
 });

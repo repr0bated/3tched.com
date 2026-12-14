@@ -3,8 +3,7 @@
   import { z } from 'zod';
   import type { BaseComponentProps } from '@json-render/svelte';
   import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
-  import { choiceInOptions, parsePickerOptions, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
-  import { providerGroups } from './provider-groups';
+  import { choiceInOptions, parsePickerModels, parsePickerOptions, type PickerChoice, type PickerModels, type PickerOptions } from '../../chat/native-routing';
   import { isRefused } from '../app/session';
   import { getPickerSession, type PickerProps } from './picker';
   import PickerCombo from './PickerCombo.svelte';
@@ -22,6 +21,8 @@
   const radios: Partial<Record<ChatMode, HTMLInputElement>> = {};
   let projects = $state.raw<z.infer<typeof projectList>>([]);
   let options = $state.raw<PickerOptions>();
+  let listing = $state.raw<PickerModels>();
+  let modelRequest = 0;
   let provider = $state('');
   let model = $state('');
   let committed: PickerChoice | undefined;
@@ -35,9 +36,11 @@
     options?.modes.find(native => native.id === entry.id && native.label.trim()) ?? entry));
   const admitsProject = $derived($context?.allowed.includes('project'));
   const projectReady = $derived(projects.some(entry => entry.project_id === project));
-  const providers = $derived(providerGroups(options?.providers ?? []));
-  const models = $derived(providers.find(item => item.key === provider)?.models ?? []);
-  const selected = $derived(models.find(item => item.key === model));
+  const providers = $derived(options?.providers.map(entry => ({ key: entry.ref, label: entry.label })) ?? []);
+  const models = $derived(listing?.models.map(entry => ({
+    key: entry.id, label: entry.available ? entry.id : `${entry.id} (unavailable)`, available: entry.available
+  })) ?? []);
+  const selected = $derived(models.find(item => item.key === model && item.available));
   const admitted = $derived(options?.modes.some(entry => entry.id === current));
   const modelDisabled = $derived(!!$active || !modelReadable || !admitted);
   let disposed = false;
@@ -75,12 +78,40 @@
     return () => { cancelled = true; projects = []; };
   });
 
-  function showSelection(choice?: PickerChoice) {
+  async function chooseProvider(key: string, warning = '') {
+    const here = $context;
+    const request = ++modelRequest;
+    provider = key;
+    listing = undefined;
+    model = '';
+    if (!key || !here) return;
+    note = `${warning}Loading models…`;
+    try {
+      const result = await session.pickerCall('threetched', 'PickerModels', { mode: here.mode, provider: key });
+      if (disposed || request !== modelRequest || here !== $context) return;
+      listing = parsePickerModels(result, here.mode, key);
+      const bound = committed?.provider === key ? committed.model : '';
+      const offered = listing.models.filter(entry => entry.available);
+      if (listing.models.some(entry => entry.id === bound)) model = bound;
+      else if (!bound && offered.length === 1) model = offered[0].id;
+      if (!listing.models.length) note = `${warning}No models for this provider.`;
+      else if (!offered.length) note = `${warning}No configured connection can run these models.`;
+      else if (bound && !offered.some(entry => entry.id === bound)) note = `${warning}The current model is not available.`;
+      else note = warning;
+    } catch (error) {
+      if (!disposed && request === modelRequest && here === $context) {
+        note = `${warning}Models unavailable: ${(error as Error).message} Choose a provider to retry.`;
+      }
+    }
+  }
+
+  function showSelection(choice?: PickerChoice, warning = '') {
     committed = choice;
-    const group = providers.find(item => item.models.some(route =>
-      route.provider === choice?.provider && route.model === choice?.model));
-    provider = group?.key ?? '';
-    model = group?.models.find(route => route.provider === choice?.provider && route.model === choice?.model)?.key ?? '';
+    const key = providers.find(entry => entry.key === choice?.provider)?.key ?? '';
+    void chooseProvider(key, warning);
+    if (!key && choice) note = warning + (choice.provider
+      ? 'Current provider is not offered. Choose a provider and model.'
+      : 'No model is bound. Choose a provider and model.');
   }
 
   let inspected: Awaited<ReturnType<typeof session.readContext>> | undefined;
@@ -102,11 +133,8 @@
     try {
       const selected = await session.readSelection(here.mode, listed);
       if (disposed || $context !== here) return;
-      showSelection(selected);
       modelReadable = true;
-      if (!selected.model) note = `${warning}No model is bound. Choose a provider and model.`;
-      else if (!choiceInOptions(selected, listed)) note = `${warning}Current selection is not offered. Choose a provider and model.`;
-      else note = warning;
+      showSelection(selected, warning);
     } catch (error) {
       if (!disposed && $context === here) note = `${warning}Current selection unavailable: ${(error as Error).message}${refreshHint}`;
     }
@@ -136,20 +164,20 @@
 
   async function commit() {
     const here = $context;
-    if (modelDisabled || !here || !options || !selected) return;
-    const choice = { mode: here.mode, provider: selected.provider, model: selected.model };
-    if (!choiceInOptions(choice, options)) return;
+    if (modelDisabled || !here || !options || !listing || !selected) return;
+    const choice = { mode: here.mode, provider, model };
+    if (!choiceInOptions(choice, options, listing)) return;
     note = 'Setting model…';
     try {
-      const result = await session.selectModel(choice, options);
+      const result = await session.selectModel(choice, options, listing);
       if (disposed || $context !== here) return;
-      showSelection(result);
+      committed = result;
       note = `Model set to ${result.model}.`;
     } catch (error) {
       if (disposed || $context !== here) return;
-      showSelection(committed);
-      note = `Model selection not confirmed: ${(error as Error).message}`;
-      if (!isRefused(error)) await readSelection(here, options, `${note} `);
+      const warning = `Model selection not confirmed: ${(error as Error).message} `;
+      if (isRefused(error)) showSelection(committed, warning);
+      else await readSelection(here, options, warning);
     }
   }
 </script>
@@ -188,18 +216,15 @@
       {/if}
     {:else if control.field === 'provider'}
       <PickerCombo label={control.label} description={control.description} options={providers} value={provider}
-        disabled={modelDisabled || !providers.length} choose={key => {
-          if (provider === key) return;
-          provider = key;
-          model = models.length === 1 ? models[0].key : '';
-          note = '';
-        }} />
+        disabled={modelDisabled || !providers.length} choose={key => void chooseProvider(key)} />
     {:else}
       {#key provider}
         <PickerCombo label={control.label} description={control.description} options={models} value={model}
-          disabled={modelDisabled || !models.length} choose={id => { model = id; note = ''; }} />
+          disabled={modelDisabled || !models.length} choose={id => {
+            model = id;
+            note = selected ? '' : 'No unambiguous configured connection for this model.';
+          }} />
       {/key}
-      {#if provider && !models.length}<span role="status">No models for this provider.</span>{/if}
     {/if}
   {/each}
   <button type="button" class="display" disabled={modelDisabled || !selected} onclick={commit}>Set model</button>

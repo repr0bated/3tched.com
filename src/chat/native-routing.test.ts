@@ -9,6 +9,8 @@ import {
   commitPickerSelection,
   loadPickerOptions,
   loadPickerSelection,
+  parsePickerOptions,
+  parsePickerModels,
   type PickerOptions,
 } from "./native-routing";
 
@@ -17,7 +19,11 @@ const options: PickerOptions = {
     { id: "personal", label: "Personal" },
     { id: "control_plane", label: "Control plane" },
   ],
-  providers: [{ ref: "opencode.go_dashboard", label: "Go dashboard", models: ["grok-4.7"] }],
+  providers: [{ ref: "opencode", label: "OpenCode" }],
+};
+const listing = {
+  mode: "personal" as const, provider: "opencode",
+  models: [{ id: "grok-4.7", available: true }, { id: "other", available: false }],
 };
 
 function client(result: unknown) {
@@ -30,9 +36,9 @@ describe("threetched picker", () => {
     const loaded = client(options);
     await expect(loadPickerOptions(loaded.client)).resolves.toEqual(options);
     expect(loaded.call).toHaveBeenCalledExactlyOnceWith(PICKER_PLUGIN, "PickerOptions", {}, PICKER_READ);
-    const selected = client({ mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7" });
+    const selected = client({ mode: "personal", provider: "opencode", model: "grok-4.7" });
     await expect(loadPickerSelection(selected.client, "personal")).resolves.toEqual({
-      mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7",
+      mode: "personal", provider: "opencode", model: "grok-4.7",
     });
     expect(selected.call).toHaveBeenCalledExactlyOnceWith(
       PICKER_PLUGIN, "PickerSelection", { mode: "personal" }, PICKER_READ,
@@ -40,42 +46,50 @@ describe("threetched picker", () => {
     expect(JSON.stringify(selected.call.mock.calls)).not.toContain("providers.");
   });
 
-  it("selects only a profile and model id the options list returned", async () => {
-    const { call, client: door } = client({ mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7" });
+  it("rejects old agent aliases and mismatched catalog responses", () => {
+    expect(() => parsePickerOptions({
+      ...options, providers: [{ ref: "opencode.go_accountability", label: "Go Accountability", models: ["old"] }],
+    })).toThrow("invalid provider");
+    expect(() => parsePickerModels(listing, "personal", "other")).toThrow("did not match");
+    expect(() => parsePickerModels(listing, "ui_render", "opencode")).toThrow("did not match");
+  });
+
+  it("selects only a model offered for that provider", async () => {
+    const { call, client: door } = client({ mode: "personal", provider: "opencode", model: "grok-4.7" });
     await expect(commitPickerSelection(door, {
-      mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7",
-    }, options)).resolves.toEqual({ mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7" });
+      mode: "personal", provider: "opencode", model: "grok-4.7",
+    }, options, listing)).resolves.toEqual({ mode: "personal", provider: "opencode", model: "grok-4.7" });
     expect(call).toHaveBeenCalledExactlyOnceWith(
       PICKER_PLUGIN,
       "PickerSelect",
-      { mode: "personal", provider: "opencode.go_dashboard", model: "grok-4.7" },
+      { mode: "personal", provider: "opencode", model: "grok-4.7" },
       PICKER_SELECT,
     );
     expect(JSON.stringify(call.mock.calls[0][2])).not.toContain("providers.");
   });
 
-  it("does not offer or select a profile missing from the options list", async () => {
+  it("refuses a different provider or an unavailable model before writing", async () => {
     const { call, client: door } = client(options);
     await expect(commitPickerSelection(door, {
       mode: "personal", provider: "opencode.other", model: "grok-4.7",
-    }, options)).rejects.toThrow("not in the picker options");
+    }, options, listing)).rejects.toThrow("not in the picker options");
     await expect(commitPickerSelection(door, {
-      mode: "personal", provider: "opencode.go_dashboard", model: "other",
-    }, options)).rejects.toThrow("not in the picker options");
+      mode: "personal", provider: "opencode", model: "other",
+    }, options, listing)).rejects.toThrow("not in the picker options");
     expect(call).not.toHaveBeenCalled();
   });
 
   it("reads the control-plane selection and refuses to change that agent", async () => {
-    const { call, client: door } = client({ mode: "control_plane", provider: "opencode.go_dashboard", model: "grok-4.7" });
-    const model = { provider_id: "opencode.go_dashboard", model_id: "grok-4.7", available: true } as CatalogModel;
+    const { call, client: door } = client({ mode: "control_plane", provider: "opencode", model: "grok-4.7" });
+    const model = { provider_id: "opencode", model_id: "grok-4.7", available: true } as CatalogModel;
     await expect(currentControlPlaneModel(door, [model])).resolves.toEqual({
-      providerId: "opencode.go_dashboard", modelId: "grok-4.7",
+      providerId: "opencode", modelId: "grok-4.7",
     });
     expect(call).toHaveBeenCalledExactlyOnceWith(
       PICKER_PLUGIN, "PickerSelection", { mode: "control_plane" }, PICKER_READ,
     );
     const elevate = vi.fn();
-    await expect(setControlPlaneModel(door, { providerId: "opencode.go_dashboard", modelId: "grok-4.7" }, [model], elevate)).rejects.toThrow("threetched CLI");
+    await expect(setControlPlaneModel(door, { providerId: "opencode", modelId: "grok-4.7" }, [model], elevate)).rejects.toThrow("threetched CLI");
     expect(elevate).not.toHaveBeenCalled();
     expect(call).toHaveBeenCalledTimes(1);
   });

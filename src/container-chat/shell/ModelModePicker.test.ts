@@ -9,16 +9,17 @@ import ModelModePicker from './ModelModePicker.svelte';
 import type { PickerSurface } from './picker';
 
 const surface: PickerSurface = {
-  picker: 3,
+  picker: 4,
   actions: {
     context: 'project.get_context', projects: 'project.list', mode: 'project.select_context',
-    options: 'threetched.PickerOptions', selection: 'threetched.PickerSelection', select: 'threetched.PickerSelect'
+    options: 'threetched.PickerOptions', models: 'threetched.PickerModels',
+    selection: 'threetched.PickerSelection', select: 'threetched.PickerSelect'
   },
   controls: [
     { field: 'mode', source: 'modes', label: 'Mode' },
     { field: 'project', source: 'projects', label: 'Workspace' },
-    { field: 'provider', source: 'providers', label: 'Profile', binding: 'agents.<alias>.model_provider', description: 'Select profile' },
-    { field: 'model', source: 'providers[].models', label: 'Model', binding: 'providers.models.<type>.<alias>.model', description: 'Select model' }
+    { field: 'provider', source: 'providers', label: 'Provider', binding: 'agents.<alias>.model_provider', description: 'Select provider' },
+    { field: 'model', source: 'models', label: 'Model', binding: 'providers.models.<type>.<alias>.model', description: 'Select model' }
   ]
 };
 
@@ -93,7 +94,9 @@ it('keeps chat and the pinned picker mounted through a slow, refused catalog and
 it('refreshes failed discovery on drawer reopen and reconciles a single model write without restarting chat', async () => {
   const end = Promise.withResolvers<void>();
   const write = Promise.withResolvers<Receipt>();
-  const chosen = { mode: 'personal', provider: 'family.profile', model: 'configured' };
+  const chosen = { mode: 'personal', provider: 'family', model: 'configured' };
+  const slow = Promise.withResolvers<Receipt>();
+  const lookups: unknown[] = [];
   const writes: unknown[] = [];
   let discovery = 0;
   let selections = 0;
@@ -107,9 +110,17 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
           return { outcome: 'completed', result: {
             modes: [{ id: 'personal', label: 'Personal' }],
             providers: [
-              { ref: 'family.other', label: 'Other profile', models: ['other-model'] },
-              { ref: chosen.provider, label: 'Profile', models: [chosen.model] },
-              { ref: 'custom.salad_personal', label: 'custom.salad_personal', models: ['qwen'] }
+              { ref: chosen.provider, label: 'Family' },
+              { ref: 'custom', label: 'Custom (OpenAI-compatible)' }
+            ]
+          } };
+        case 'PickerModels':
+          lookups.push(args);
+          if ((args as { provider: string }).provider === 'custom') return slow.promise;
+          return { outcome: 'completed', result: {
+            mode: 'personal', provider: 'family', models: [
+              { id: 'other-model', available: true }, { id: chosen.model, available: true },
+              { id: 'unbound', available: false }
             ]
           } };
         case 'PickerSelection': return { outcome: 'completed', result: ++selections === 1
@@ -137,18 +148,28 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
 
     fireEvent.click(toggle);
     fireEvent.click(toggle);
-    const profile = screen.getByRole('combobox', { name: 'Profile' });
-    await waitFor(() => expect(profile).toBeEnabled());
-    fireEvent.click(profile);
-    fireEvent.click(screen.getByRole('option', { name: 'Salad' }));
-    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue('qwen');
-    fireEvent.click(profile);
+    const provider = screen.getByRole('combobox', { name: 'Provider' });
+    await waitFor(() => expect(provider).toBeEnabled());
+    expect(lookups).toEqual([]);
+    fireEvent.click(provider);
+    fireEvent.click(screen.getByRole('option', { name: 'Custom (OpenAI-compatible)' }));
+    const custom = { mode: 'personal', provider: 'custom' };
+    expect(lookups).toEqual([custom]);
+    expect(screen.getByRole('combobox', { name: 'Model' })).toBeDisabled();
+    fireEvent.click(provider);
     fireEvent.click(screen.getByRole('option', { name: 'Family' }));
     const models = screen.getByRole('combobox', { name: 'Model' });
+    await waitFor(() => expect(models).toBeEnabled());
+    await act(() => slow.resolve({ outcome: 'completed', result: { ...custom, models: [{ id: 'qwen', available: true }] } }));
+    expect(lookups).toEqual([custom, { mode: 'personal', provider: 'family' }]);
     expect(models).toHaveValue('');
     fireEvent.click(models);
     expect(screen.queryByRole('option', { name: 'qwen' })).toBeNull();
     expect(screen.getByRole('option', { name: 'other-model' })).toBeVisible();
+    fireEvent.click(screen.getByRole('option', { name: 'unbound (unavailable)' }));
+    expect(screen.getByRole('button', { name: 'Set model' })).toBeDisabled();
+    expect(writes).toEqual([]);
+    fireEvent.click(models);
     fireEvent.click(screen.getByRole('option', { name: chosen.model }));
     expect(models).toHaveValue(chosen.model);
     fireEvent.click(screen.getByRole('button', { name: 'Set model' }));
