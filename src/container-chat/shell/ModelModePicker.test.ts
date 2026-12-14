@@ -212,6 +212,7 @@ it('keeps the active project context while options load and only presents the gr
     render(ModelModePicker, { session });
     const project = await screen.findByRole('radio', { name: 'Project' });
     const personal = screen.getByRole('radio', { name: 'Personal' });
+    expect(screen.queryByRole('radio', { name: 'Control plane' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Workspace' })).toBeNull();
     fireEvent.click(personal);
     await screen.findByText(/Denied/);
@@ -226,6 +227,7 @@ it('keeps the active project context while options load and only presents the gr
     expect(await screen.findByRole('radio', { name: 'Project work' })).toBeChecked();
     expect(personal).toBeEnabled();
     expect(screen.getByRole('radio', { name: 'Developer' })).toBeEnabled();
+    expect(screen.queryByRole('radio', { name: 'Control plane' })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Not admitted' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Set model' })).toBeDisabled();
   } finally {

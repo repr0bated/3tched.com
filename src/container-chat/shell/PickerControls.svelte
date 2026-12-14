@@ -28,8 +28,12 @@
   let contextNote = $state('');
   let note = $state('Loading provider options…');
   let modelNote = $state('');
-  const modes = $derived(CHAT_MODES.filter(entry => $context?.allowed.includes(entry.id)).map(entry =>
-    options?.modes.find(native => native.id === entry.id && native.label.trim()) ?? entry));
+  // Only the identity knows whether control_plane is Developer, Admin or Control plane.
+  const modes = $derived(CHAT_MODES
+    .filter(entry => $context?.allowed.includes(entry.id))
+    .map(entry => options?.modes.find(native => native.id === entry.id && native.label.trim())
+      ?? (entry.id === 'control_plane' ? undefined : entry))
+    .filter(entry => entry !== undefined));
   const models = $derived(listing?.models.map(key => ({ key, label: key })) ?? []);
   const writable = $derived(current === 'personal' && options?.can_select && committed?.mode === current);
   const canApply = $derived(writable && !$active && options && current && choiceInOptions({ mode: current, provider, model }, options));
