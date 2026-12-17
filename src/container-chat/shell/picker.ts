@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { Session } from '../app/session';
 
 export const [getPickerSession, setPickerSession] = createContext<() => Session>();
+/** Called after a confirmed mode or model pick, so a dropdown host can collapse. */
+export const [getPickerDone, setPickerDone] = createContext<() => void>();
 const label = z.string().trim().min(1);
 const controls = z.array(z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('mode'), source: z.literal('modes'), label }),

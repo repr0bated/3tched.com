@@ -4,11 +4,13 @@
   import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
   import { choiceInOptions, parsePickerModels, parsePickerOptions, type PickerChoice, type PickerModels, type PickerOptions } from '../../chat/native-routing';
   import { isRefused } from '../app/session';
-  import { getPickerSession, type PickerProps } from './picker';
+  import { getPickerDone, getPickerSession, type PickerProps } from './picker';
   import PickerCombo from './PickerCombo.svelte';
 
   let { props }: BaseComponentProps<PickerProps> = $props();
   const session = getPickerSession()();
+  // A confirmed pick collapses the dropdown host; a refusal keeps it open to show why.
+  const done = getPickerDone();
   type Context = Awaited<ReturnType<typeof session.readContext>>;
   const { active } = session;
   const refreshHint = ' Close and reopen the picker to refresh.';
@@ -118,7 +120,10 @@
     contextNote = 'Selecting chat mode…';
     try {
       await session.selectContext(mode, mode === 'project' ? here.project : undefined);
-      if (!disposed) contextNote = '';
+      if (!disposed) {
+        contextNote = '';
+        done();
+      }
     } catch (error) {
       if (disposed) return;
       contextNote = `Mode selection not confirmed: ${(error as Error).message}`;
@@ -138,6 +143,7 @@
       if (disposed || $context !== here) return;
       committed = result;
       note = `Model set to ${result.model}.`;
+      done();
     } catch (error) {
       if (disposed || $context !== here) return;
       const warning = `Model selection not confirmed: ${(error as Error).message} `;

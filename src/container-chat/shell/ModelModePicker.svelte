@@ -2,7 +2,7 @@
   import { defineCatalog } from '@json-render/core';
   import { defineRegistry, JsonUIProvider, Renderer, schema } from '@json-render/svelte';
   import PickerControls from './PickerControls.svelte';
-  import { pickerProps, setPickerSession } from './picker';
+  import { pickerProps, setPickerDone, setPickerSession } from './picker';
 
   // Deliberately separate from the canvas and gallery registry: generated views
   // cannot mount this control or reach the host's session.
@@ -15,10 +15,11 @@
 <script lang="ts">
   import type { Session } from '../app/session';
   import { readable } from 'svelte/store';
-  let { session }: { session: Session | null } = $props();
+  let { session, ondone }: { session: Session | null; ondone?: () => void } = $props();
   const waiting = readable('Waiting for the sealed catalog…');
   const picker = $derived(session?.picker ?? waiting);
   setPickerSession(() => session!);
+  setPickerDone(() => ondone?.());
 </script>
 
 {#if typeof $picker === 'string'}

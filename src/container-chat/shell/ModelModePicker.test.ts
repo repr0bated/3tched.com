@@ -237,3 +237,67 @@ it('keeps the active project context while options load and only presents the gr
     await feed;
   }
 });
+
+it('keeps the picker a collapsed dropdown that floats over the page and closes after a confirmed pick', async () => {
+  const end = Promise.withResolvers<void>();
+  const selected: unknown[] = [];
+  const session = new Session({
+    async callMethod(_plugin, method, args) {
+      switch (method) {
+        case 'list_components': throw new ReceiptError({ outcome: 'refused' }, 'Catalog denied');
+        case 'get_context': return { outcome: 'completed', result: { mode: 'personal', allowed_modes: ['personal', 'accountability'] } };
+        case 'PickerOptions': return { outcome: 'completed', result: { modes: [], providers: [], help: '', can_select: false } };
+        case 'select_context':
+          selected.push(args);
+          return { outcome: 'completed', result: { mode: 'accountability' } };
+        default: throw new Error(`Unexpected call: ${method}`);
+      }
+    }
+  }, async function* () {
+    yield pickerFrame;
+    await end.promise;
+  });
+  const feed = session.run();
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  try {
+    render(ChatCanvas, { session });
+    const toggle = await screen.findByRole('button', { name: 'Model and mode' });
+    const drawer = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    // Collapsed by default: only the toggle shows, and the dropdown is out of the page flow.
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(drawer).not.toBeVisible();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(getComputedStyle(drawer).position).toBe('absolute');
+
+    fireEvent.click(toggle);
+    const personal = await screen.findByRole('radio', { name: 'Personal' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await act(() => fireEvent.keyDown(personal, { key: 'Escape' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveFocus();
+
+    fireEvent.click(toggle);
+    await screen.findByRole('radio', { name: 'Personal' });
+    await act(() => fireEvent.pointerDown(outside));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(toggle);
+    await screen.findByRole('radio', { name: 'Personal' });
+    await act(() => fireEvent.focusOut(toggle, { relatedTarget: outside }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(toggle);
+    const ledger = await screen.findByRole('radio', { name: 'Accountability' });
+    await waitFor(() => expect(ledger).toBeEnabled());
+    fireEvent.click(ledger);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+    expect(selected).toEqual([{ mode: 'accountability' }]);
+    await expect(session.turnMode()).resolves.toBe('accountability');
+  } finally {
+    cleanup();
+    outside.remove();
+    end.resolve();
+    await feed;
+  }
+});

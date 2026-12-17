@@ -139,7 +139,7 @@
     chatSize = openChat || chat.open ? 'normal' : 'min';
   });
 </script>
-{#snippet pickerView()}<ModelModePicker {session} />{/snippet}
+{#snippet pickerView()}<ModelModePicker {session} ondone={() => (pickerOpen = false)} />{/snippet}
 <div class="page" style:--nav-h="{navSpec ? navHeight : 0}px">
   <div bind:clientHeight={topHeight}>
     <TopBar bind:open={pickerOpen} children={picker ? pickerView : undefined} />
