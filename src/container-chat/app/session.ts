@@ -1,10 +1,36 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
 import { get, writable, readonly } from 'svelte/store';
+import { DesktopLink } from './desktop-link';
+import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface';
 import { parseSurface, type PickerSurface } from '../shell/picker';
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
+import { createContext } from 'svelte';
+import { provisioningFor } from './provisioning';
+import { isRunnable } from '../catalog/runnable';
+import { parseMountedCatalog } from '../../chat/mounted-catalog-contract';
+
+export const [getDesktopSession, setDesktopSession] = createContext<() => Session | null>();
+
+const DESKTOP_PHASES = ['unknown', 'inactive', 'starting', 'running', 'attached', 'stopping', 'stop_pending'] as const;
+export type DesktopPhase = (typeof DESKTOP_PHASES)[number];
+export type DesktopMode = 'off' | 'on_demand';
+export interface DesktopView {
+  mode: DesktopMode;
+  phase: DesktopPhase;
+  revision: number;
+}
+
+export function parseDesktopView(value: unknown): DesktopView | undefined {
+  if (!value || typeof value !== 'object') return;
+  const view = value as Record<string, unknown>;
+  if (view.mode !== 'off' && view.mode !== 'on_demand') return;
+  if (typeof view.revision !== 'number' || !Number.isInteger(view.revision) || view.revision < 0) return;
+  if (!DESKTOP_PHASES.includes(view.phase as DesktopPhase)) return;
+  return { mode: view.mode, phase: view.phase as DesktopPhase, revision: view.revision };
+}
 
 /**
  * One browser session against the door (design §3, §4, §5). No polling:
@@ -97,6 +123,14 @@ export class Session {
   catalogHash = '';
   private currentCatalog = writable<CatalogState>({});
   readonly catalog = readonly(this.currentCatalog);
+  // Only Subscribe pins this mount. Chat-supplied frames cannot authorize a shell control.
+  private readonly mountedCatalog = writable<string | undefined>();
+  readonly provisioning = provisioningFor(this.mountedCatalog, async (signal, ...[plugin, method, args]) => {
+    const receipt = await this.call(plugin, method, args, signal);
+    signal.throwIfAborted();
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed provisioning receipt.');
+    return inner(receipt);
+  });
   private surface = writable<PickerSurface | string>('Waiting for the sealed chat picker…');
   readonly picker = readonly(this.surface);
   private generation = 0;
@@ -125,10 +159,20 @@ export class Session {
     this.modelAccess = undefined;
     this.current.set(undefined);
     this.surface.set(value);
+    this.desktopSurfaceBox.set(null);
   }
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
   private listeners = new Set<(s: FeedState) => void>();
+  private desktopBox = writable<DesktopView | undefined>(undefined);
+  /** Committed desktop mode and phase. Only the private browser_desktop subscription writes this. */
+  readonly desktop = readonly(this.desktopBox);
+  private desktopSurfaceBox = writable<DesktopMember | null>(null);
+  /** Catalog member sealed in the threetched purpose schema. Null until that blob declares it. */
+  readonly desktopSurface = readonly(this.desktopSurfaceBox);
+  private desktopLinkBox = writable<DesktopLink | null>(null);
+  /** The Open action's socket. Rerendering the chatbot does not clear it. */
+  readonly desktopLink = readonly(this.desktopLinkBox);
   private activeCalls = 0;
   private callWaiters: Array<() => void> = [];
 
@@ -150,6 +194,82 @@ export class Session {
   onFeeds(fn: (s: FeedState) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Subscribe to the mounted private desktop publication. Chat frames cannot update it. */
+  watchDesktop(): () => void {
+    const controller = new AbortController();
+    void this.followDesktop(controller.signal);
+    return () => controller.abort();
+  }
+
+  private async followDesktop(signal: AbortSignal) {
+    let retries = 0;
+    while (!signal.aborted) {
+      try {
+        for await (const frame of this.subscribeFeed(['browser_desktop'], signal)) {
+          if (signal.aborted) return;
+          if (frame.kind === 'heartbeat' || frame.plugin_id !== 'browser_desktop') continue;
+          if (frame.tombstone) {
+            this.desktopBox.set(undefined);
+            continue;
+          }
+          const parsed = parseDesktopView(frame.value);
+          if (parsed) this.desktopBox.set(parsed);
+        }
+        return;
+      } catch (error) {
+        if (signal.aborted || !isRetryable(error) || retries >= MAX_RECONNECTS) return;
+        retries += 1;
+        await waitForReconnect(retries, signal);
+      }
+    }
+  }
+
+  async desktopGrant(signal?: AbortSignal): Promise<{ configure: boolean }> {
+    try {
+      const receipt = await this.call('fuse', 'get_catalog', { plugin: 'browser_desktop' }, signal);
+      signal?.throwIfAborted();
+      if (receipt.outcome !== 'completed') return { configure: false };
+      const { views } = parseMountedCatalog(inner(receipt), 'browser_desktop');
+      const plugin = views.flatMap(view => view.plugins).find(entry => entry.plugin_id === 'browser_desktop');
+      const matches = plugin?.operations.filter(entry => entry.method === 'set_mode') ?? [];
+      return { configure: matches.length === 1 && isRunnable(matches[0]) };
+    } catch {
+      return { configure: false };
+    }
+  }
+
+  async changeDesktop(input: { mode: DesktopMode; expected_revision: number; confirmation?: string }, signal?: AbortSignal) {
+    const args: Record<string, unknown> = { mode: input.mode, expected_revision: input.expected_revision };
+    if (input.confirmation) args.confirmation = input.confirmation;
+    const receipt = await this.call('browser_desktop', 'set_mode', args, signal);
+    signal?.throwIfAborted();
+    if (receipt.outcome === 'refused') return 'refused' as const;
+    if (receipt.outcome !== 'completed') return 'unconfirmed' as const;
+    const body = inner(receipt);
+    const state = parseDesktopView(body.state);
+    if (!state) return 'unconfirmed' as const;
+    const confirmation = typeof body.confirmation === 'string' && body.confirmation ? body.confirmation : undefined;
+    return { state, confirmation };
+  }
+
+  /** One connection. Inactive or running, on demand, and only when none is held. */
+  openDesktop(): void {
+    if (get(this.desktopLinkBox) || !get(this.desktopSurfaceBox)) return;
+    const view = get(this.desktopBox);
+    if (view?.mode !== 'on_demand' || (view.phase !== 'inactive' && view.phase !== 'running')) return;
+    const link = DesktopLink.connect();
+    void link.ended.then(() => {
+      if (get(this.desktopLinkBox) === link) this.desktopLinkBox.set(null);
+    });
+    this.desktopLinkBox.set(link);
+  }
+
+  /** Ends the view. The chatbot rerender path does not call this. */
+  closeDesktop(): void {
+    get(this.desktopLinkBox)?.close();
+    this.desktopLinkBox.set(null);
   }
 
   private acquireCallSlot(): Promise<void> {
@@ -226,12 +346,14 @@ export class Session {
     const stop = () => {
       clearTimeout(deadline);
       this.status = 'stopped';
+      this.mountedCatalog.set(undefined);
       this.replacePicker('Chat picker subscription ended.');
     };
     if (signal?.aborted) return stop();
     signal?.addEventListener('abort', stop, { once: true });
     this.reducer.reset();
     this.catalogHash = '';
+    this.mountedCatalog.set(undefined);
     this.currentCatalog.set({});
     while (!signal?.aborted) {
       void refreshCatalog();
@@ -242,8 +364,11 @@ export class Session {
           // A partial initial snapshot is not evidence that the stream recovered.
           if (f.kind === 'heartbeat' || f.kind === 'update') retries = 0;
           if (f.kind !== 'heartbeat') this.status = 'live';
-          if (f.catalog_hash && !this.catalogHash) this.catalogHash = f.catalog_hash;
-          else if (f.catalog_hash && f.catalog_hash !== this.catalogHash) {
+          if (f.catalog_hash && !this.catalogHash) {
+            this.catalogHash = f.catalog_hash;
+            this.mountedCatalog.set(f.catalog_hash);
+          } else if (f.catalog_hash && f.catalog_hash !== this.catalogHash) {
+            this.mountedCatalog.set(undefined);
             resealed = true;
             break;
           }
@@ -253,6 +378,7 @@ export class Session {
             clearTimeout(deadline);
             received = true;
             this.replacePicker(f.schema_hash && f.catalog_hash ? parseSurface(f.value) : 'Unpinned chat picker schema.');
+            if (f.schema_hash && f.catalog_hash) this.desktopSurfaceBox.set(parseDesktopMember(f.value));
           } else if (f.kind === 'heartbeat' && !received) {
             clearTimeout(deadline);
             received = true;
@@ -273,6 +399,7 @@ export class Session {
       clearTimeout(deadline);
       this.status = 'connecting';
       this.catalogHash = '';
+      this.mountedCatalog.set(undefined);
       // Retire stale results immediately, but don't dispatch reads during backoff.
       catalogGeneration++;
       catalogRequested = false;
@@ -291,6 +418,7 @@ export class Session {
     if (failure) {
       clearTimeout(deadline);
       this.status = 'error';
+      this.mountedCatalog.set(undefined);
       this.replacePicker(failure);
     } else stop();
   }

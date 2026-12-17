@@ -2,20 +2,8 @@ import { z } from "zod";
 import type { DoorClient } from "../grpc/door";
 import { applicationProfile } from "../json-render/references/application-contract";
 import { resolveApplicationValue, validateApplicationSpec } from "../json-render/references/application-validation";
+import { parseMountedCatalog, type MountedCatalog } from "./mounted-catalog-contract";
 
-const operation = z.strictObject({
-  method: z.string().min(1), call_path: z.string().min(1), metadata_path: z.string().min(1),
-  currently_granted: z.boolean(),
-});
-const plugin = z.strictObject({
-  plugin_id: z.string().min(1), object_hash: z.string().min(1), schema_hash: z.string().min(1),
-  schema: z.record(z.string(), z.unknown()), operations: z.array(operation), state: z.literal("not_requested"),
-});
-const catalog = z.strictObject({ views: z.array(z.strictObject({
-  view_id: z.string().min(1), source_catalog_hash: z.string().min(1),
-  source_catalog_generation: z.number().int().nonnegative(), plugins: z.array(plugin),
-})).length(2) });
-export type MountedCatalog = z.infer<typeof catalog>;
 const applicationPins = new WeakMap<object, string>();
 export function applicationRendererPin(spec: object): string | undefined {
   return applicationPins.get(spec);
@@ -24,14 +12,7 @@ export function applicationRendererPin(spec: object): string | undefined {
 export async function readMountedCatalog(client: DoorClient, pluginId?: string): Promise<MountedCatalog> {
   const { result } = await client.call<unknown>("fuse", "get_catalog", { plugin: pluginId ?? null },
     "cap.storage.fuse.contract.read@v1");
-  const parsed = catalog.parse(result);
-  const seen = new Set<string>();
-  for (const view of parsed.views) for (const entry of view.plugins) {
-    if (seen.has(entry.plugin_id) || (pluginId !== undefined && entry.plugin_id !== pluginId))
-      throw new Error("Mounted catalog has ambiguous plugin ownership.");
-    seen.add(entry.plugin_id);
-  }
-  return parsed;
+  return parseMountedCatalog(result, pluginId);
 }
 
 function sameJson(left: unknown, right: unknown): boolean {

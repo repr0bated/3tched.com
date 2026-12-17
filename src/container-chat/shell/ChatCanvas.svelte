@@ -3,15 +3,32 @@
   import { defineRegistry, JsonUIProvider, Renderer, schema } from '@json-render/svelte';
   import { z } from 'zod';
   import GalleryControls from './GalleryControls.svelte';
+  import DesktopProvisioning from './DesktopProvisioning.svelte';
+  import DesktopFrame from './DesktopFrame.svelte';
+  import DesktopSettings from './DesktopSettings.svelte';
+  import { provisioningProps, setProvisioning } from '../app/provisioning';
+  import { setDesktopSession } from '../app/session';
 
-  // Never expose publication controls to model-authored canvas elements.
+  // Never expose provisioning or publication controls to model-authored canvas elements.
   const hostCatalog = defineCatalog(schema, { components: {
+    DesktopProvisioning: {
+      props: provisioningProps,
+      description: 'Review and confirm an authorized human provisioning plan and its Desktop choice.'
+    },
     GalleryControls: {
       props: z.strictObject({ view: z.enum(['candidates', 'catalog']) }),
       description: 'Review private candidates and manage shared catalog entries.'
+    },
+    DesktopSettings: {
+      props: z.strictObject({}),
+      description: 'Show the committed desktop mode and phase and change them only through the sealed setting.'
+    },
+    DesktopFrame: {
+      props: z.strictObject({}),
+      description: 'Admitted desktop. Fills the chatbot canvas background while the workspace is attached.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { GalleryControls } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls } });
 </script>
 
 <script lang="ts">
@@ -25,6 +42,7 @@
   import TopBar from './TopBar.svelte';
   import ModelModePicker from './ModelModePicker.svelte';
   import { builtInSkeleton, splitSpec, type Slot } from './skeleton';
+  import type { DesktopLink } from '../app/desktop-link';
   import type { Session } from '../app/session';
   import { toStateTree } from '../state/reducer';
   import type { Spec } from '@json-render/svelte';
@@ -35,6 +53,11 @@
   let saveStatus = $state.raw<{ gallery: Gallery; message: string; error?: boolean }>();
   let galleryView = $state<'candidates' | 'catalog'>('candidates');
   const catalog = $derived(session?.catalog);
+  const provisioning = $derived(session?.provisioning);
+  const desktopMember = $derived(session?.desktopSurface);
+  let ownedLink = $state<DesktopLink | null>(null);
+  setProvisioning(() => $provisioning!);
+  setDesktopSession(() => session ?? null);
   const components = $derived($catalog?.components);
   const galleryApi = $derived(session && components ? galleryFor(session) : null);
   // Plugin state for the canvas's read-only /plugins tree: the feed, plus frames a chat turn's
@@ -44,7 +67,12 @@
     const s = session;
     if (!s) return;
     feeds = toStateTree(s.feeds);
-    return s.onFeeds((state) => (feeds = toStateTree(state)));
+    const stopFeeds = s.onFeeds((state) => (feeds = toStateTree(state)));
+    const stopLink = s.desktopLink.subscribe(value => { ownedLink = value; });
+    return () => {
+      stopFeeds();
+      stopLink();
+    };
   });
   const skeleton = builtInSkeleton;
   let navHeight = $state(0);
@@ -119,6 +147,31 @@
   </div>
   <main class="canvas" aria-label="Canvas">
     <div class="column">
+      {#if $desktopMember && ownedLink}
+        <div class="desktop-frame">
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'desktop', elements: {
+              desktop: { type: 'DesktopFrame', props: {} }
+            } }} />
+          </JsonUIProvider>
+        </div>
+      {/if}
+      {#if $provisioning}
+        {#key $provisioning}
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'provision', elements: {
+              provision: { type: 'DesktopProvisioning', props: $provisioning.props }
+            } }} />
+          </JsonUIProvider>
+        {/key}
+      {/if}
+      {#if session}
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
+            'desktop-settings': { type: 'DesktopSettings', props: {} }
+          } }} />
+        </JsonUIProvider>
+      {/if}
       {#if galleryApi}
         <nav class="gallery-switch" aria-label="Gallery">
           <button type="button" aria-pressed={galleryView === 'candidates'} onclick={() => (galleryView = 'candidates')}>Candidates</button>
@@ -173,12 +226,22 @@
   }
   /* The canvas column: a dotted border shows its extent; the chat floats over it. */
   .column {
+    position: relative;
     max-width: 72rem;
     margin: 0 auto;
     min-height: 60vh;
     padding: 1rem;
     background-image: radial-gradient(var(--pop-red) 1.75px, transparent 1.75px);
     background-size: 12px 12px;
+  }
+  .desktop-frame {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+  }
+  .column > :not(.desktop-frame) {
+    position: relative;
+    z-index: 1;
   }
   .nav-row {
     position: fixed;
