@@ -229,7 +229,8 @@ it('keeps the active project context while options load and only presents the gr
     expect(screen.getByRole('radio', { name: 'Developer' })).toBeEnabled();
     expect(screen.queryByRole('radio', { name: 'Control plane' })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Not admitted' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Set model' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Set model' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
   } finally {
     cleanup();
     end.resolve();

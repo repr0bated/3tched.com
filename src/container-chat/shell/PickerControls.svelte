@@ -35,7 +35,10 @@
       ?? (entry.id === 'control_plane' ? undefined : entry))
     .filter(entry => entry !== undefined));
   const models = $derived(listing?.models.map(key => ({ key, label: key })) ?? []);
-  const writable = $derived(current === 'personal' && options?.can_select && committed?.mode === current);
+  // Any admitted mode can change its own model. Without the select grant the
+  // model controls are not shown at all.
+  const selectable = $derived(options?.can_select === true);
+  const writable = $derived(selectable && committed?.mode === current);
   const canApply = $derived(writable && !$active && options && current && choiceInOptions({ mode: current, provider, model }, options));
   let disposed = false;
   onDestroy(() => { disposed = true; });
@@ -160,11 +163,11 @@
         {/each}
         <span role="status">{$context ? contextNote : contextError || 'Reading current chat mode…'}</span>
       </fieldset>
-    {:else if options && control.field === 'provider'}
+    {:else if options && selectable && control.field === 'provider'}
       <PickerCombo label={control.label} description={control.description} options={options.providers} value={provider}
         disabled={writing || !current || !options.providers.length} choose={key => void chooseProvider(key)} />
       {#if options.help}<small>{options.help}</small>{/if}
-    {:else if options && control.field === 'model'}
+    {:else if options && selectable && control.field === 'model'}
       {#key provider}
         <PickerCombo label={control.label} description={control.description} options={models} value={model}
           allowText disabled={writing || !provider} choose={id => model = id} />
@@ -172,11 +175,11 @@
       <span role="status">{modelNote}</span>
     {/if}
   {/each}
-  {#if committed?.model}<output>Current model: {committed.provider} / {committed.model}</output>{/if}
-  {#if options}
+  {#if selectable}
+    {#if committed?.model}<output>Current model: {committed.provider} / {committed.model}</output>{/if}
     <button type="button" disabled={!canApply} onclick={commit}>Set model</button>
-    {#if current && current !== 'personal'}<span>Model changes are limited to Personal.</span>
-    {:else if !options.can_select}<span>This identity has read-only model access.</span>{/if}
+    <span role="status">{note}</span>
+  {:else if !options}
+    <span role="status">{note}</span>
   {/if}
-  <span role="status">{note}</span>
 </fieldset>

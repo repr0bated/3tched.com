@@ -212,23 +212,24 @@ it('blocks turns when reconciliation fails and an earlier read arrives late', as
   await expect(session.turnMode()).rejects.toThrow(/confirm/i);
 });
 
-it('ignores a late binding for the previous project and refuses even a forged Personal selection', async () => {
+it('ignores a late binding for the previous project, selects in the committed mode and refuses a forged Personal selection', async () => {
   const { session, callMethod } = setup();
   const previous = Promise.withResolvers<Receipt>();
   const unbound = { mode: 'project', provider: '', model: '' };
   callMethod.mockResolvedValueOnce(completed(project))
     .mockReturnValueOnce(previous.promise)
     .mockResolvedValueOnce(completed({ mode: 'project', project_id: 'p2' }))
-    .mockResolvedValueOnce(completed(unbound));
+    .mockResolvedValueOnce(completed(unbound))
+    .mockResolvedValueOnce(completed(binding));
   await session.readContext();
   const stale = session.readSelection('project', offered);
   await session.selectContext('project', 'p2');
   await expect(session.readSelection('project', offered)).resolves.toEqual(unbound);
   previous.resolve(completed(binding));
   await expect(stale).rejects.toThrow();
-  await expect(session.selectModel(binding, offered)).rejects.toThrow();
+  await expect(session.selectModel(binding, offered)).resolves.toMatchObject({ provider: binding.provider, model: binding.model });
   await expect(session.selectModel({ ...binding, mode: 'personal' }, offered)).rejects.toThrow();
-  expect(callMethod).toHaveBeenCalledTimes(4);
+  expect(callMethod).toHaveBeenCalledTimes(5);
 });
 
 it('allows a typed ID for an explicitly unbound Personal agent only with the selection grant', async () => {

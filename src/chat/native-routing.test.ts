@@ -69,13 +69,21 @@ describe("threetched picker", () => {
     expect(JSON.stringify(call.mock.calls[0][2])).not.toContain("providers.");
   });
 
-  it("refuses an alias, an empty ID, a non-Personal choice or a missing grant before writing", async () => {
+  it("commits a model change in any admitted mode, not only Personal", async () => {
+    const { call, client: door } = client({ mode: "control_plane", provider: "opencode", model: "grok-4.7" });
+    await expect(commitPickerSelection(door, {
+      mode: "control_plane", provider: "opencode", model: "grok-4.7",
+    }, options)).resolves.toEqual({ mode: "control_plane", provider: "opencode", model: "grok-4.7" });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an alias, an empty ID, an unadmitted mode or a missing grant before writing", async () => {
     const { call, client: door } = client(options);
     const choice = { mode: "personal", provider: "opencode", model: "typed-id" } as const;
-    await expect(commitPickerSelection(door, { ...choice, provider: "opencode.other" }, options)).rejects.toThrow("Personal");
-    await expect(commitPickerSelection(door, { ...choice, model: "" }, options)).rejects.toThrow("Personal");
-    await expect(commitPickerSelection(door, { ...choice, mode: "control_plane" }, options)).rejects.toThrow("Personal");
-    await expect(commitPickerSelection(door, choice, { ...options, can_select: false })).rejects.toThrow("Personal");
+    await expect(commitPickerSelection(door, { ...choice, provider: "opencode.other" }, options)).rejects.toThrow("selection grant");
+    await expect(commitPickerSelection(door, { ...choice, model: "" }, options)).rejects.toThrow("selection grant");
+    await expect(commitPickerSelection(door, { ...choice, mode: "accountability" }, options)).rejects.toThrow("selection grant");
+    await expect(commitPickerSelection(door, choice, { ...options, can_select: false })).rejects.toThrow("selection grant");
     expect(call).not.toHaveBeenCalled();
   });
 

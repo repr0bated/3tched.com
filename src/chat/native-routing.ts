@@ -109,7 +109,7 @@ export function parsePickerChoice(result: unknown, mode: ChatMode): PickerChoice
 }
 
 export function choiceInOptions(choice: PickerChoice, options: PickerOptions): boolean {
-  return options.can_select && choice.mode === "personal" && isModelId(choice.model) &&
+  return options.can_select && isModelId(choice.model) &&
     options.modes.some((mode) => mode.id === choice.mode) &&
     options.providers.some((provider) => provider.key === choice.provider);
 }
@@ -142,7 +142,7 @@ export async function commitPickerSelection(
   options: PickerOptions,
 ): Promise<PickerChoice> {
   if (!choiceInOptions(choice, options)) {
-    throw new Error("Model changes require an admitted provider and Personal selection access.");
+    throw new Error("Model changes require an admitted mode, provider and the selection grant.");
   }
   const { result } = await client.call(
     PICKER_PLUGIN,
