@@ -33,7 +33,7 @@ export class DesktopLink {
   #token = 0;
   #stage: Stage | undefined;
   #published: OffscreenCanvas | undefined;
-  #unacked: { frame: number; epoch: number } | undefined;
+  #present: { frame: number; epoch: number } | undefined;
   #canvas: HTMLCanvasElement | undefined;
   #notify: ((note: string) => void) | undefined;
   #cursor: ImageBitmap | null = null;
@@ -72,7 +72,11 @@ export class DesktopLink {
     this.#canvas = canvas;
     this.#notify = notify;
     notify(this.#note);
-    this.#ackIfPainted();
+    if (this.#blit() && this.#present && this.#socket.readyState === WebSocket.OPEN) {
+      const present = this.#present;
+      this.#present = undefined;
+      this.#socket.send(this.#wire.encode(present.epoch, { type: 'presented', frame: present.frame }));
+    }
     return () => {
       if (this.#canvas === canvas) this.#canvas = undefined;
       if (this.#notify === notify) this.#notify = undefined;
@@ -82,6 +86,7 @@ export class DesktopLink {
   /** Explicit Disconnect. A chatbot rerender must not call this. */
   close(): void {
     this.#stage = undefined;
+    this.#present = undefined;
     if (this.#socket.readyState === WebSocket.OPEN) {
       try {
         this.#socket.send(this.#wire.encode(0, { type: 'disconnect' }));
@@ -113,27 +118,22 @@ export class DesktopLink {
     return true;
   }
 
-  #ackIfPainted() {
-    const pending = this.#unacked;
-    if (!pending || !this.#blit()) return;
-    this.#unacked = undefined;
-    if (this.#socket.readyState === WebSocket.OPEN) {
-      this.#socket.send(this.#wire.encode(pending.epoch, { type: 'presented', frame: pending.frame }));
-    }
-  }
-
   #publishIfReady() {
     const stage = this.#stage;
     if (!stage || !stage.ended || stage.pending !== 0) return;
     this.#published = stage.canvas;
-    this.#unacked = { frame: stage.frame, epoch: stage.epoch };
+    this.#present = { frame: stage.frame, epoch: stage.epoch };
     this.#stage = undefined;
-    this.#ackIfPainted();
+    if (!this.#blit() || !this.#present || this.#socket.readyState !== WebSocket.OPEN) return;
+    const present = this.#present;
+    this.#present = undefined;
+    this.#socket.send(this.#wire.encode(present.epoch, { type: 'presented', frame: present.frame }));
   }
 
   #fail(message: string) {
     this.#failed = true;
     this.#stage = undefined;
+    this.#present = undefined;
     this.#note = message;
     this.#notify?.(message);
     this.#socket.close();
