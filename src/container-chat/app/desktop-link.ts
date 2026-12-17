@@ -33,6 +33,7 @@ export class DesktopLink {
   #token = 0;
   #stage: Stage | undefined;
   #published: OffscreenCanvas | undefined;
+  #unacked: { frame: number; epoch: number } | undefined;
   #canvas: HTMLCanvasElement | undefined;
   #notify: ((note: string) => void) | undefined;
   #cursor: ImageBitmap | null = null;
@@ -71,7 +72,7 @@ export class DesktopLink {
     this.#canvas = canvas;
     this.#notify = notify;
     notify(this.#note);
-    this.#blit();
+    this.#ackIfPainted();
     return () => {
       if (this.#canvas === canvas) this.#canvas = undefined;
       if (this.#notify === notify) this.#notify = undefined;
@@ -99,27 +100,35 @@ export class DesktopLink {
     this.#socket.send(this.#wire.encode(epoch, { type: 'credit', bytes: this.#decoded }));
   }
 
-  #blit() {
+  #blit(): boolean {
     const published = this.#published;
     const canvas = this.#canvas;
-    if (!published || !canvas) return;
+    if (!published || !canvas) return false;
     canvas.width = published.width;
     canvas.height = published.height;
     const view = canvas.getContext('2d', { alpha: false });
-    if (!view) return;
+    if (!view) return false;
     view.drawImage(published, 0, 0);
     if (this.#cursor) view.drawImage(this.#cursor, this.#cursorAt.x - this.#cursorAt.hotX, this.#cursorAt.y - this.#cursorAt.hotY);
+    return true;
+  }
+
+  #ackIfPainted() {
+    const pending = this.#unacked;
+    if (!pending || !this.#blit()) return;
+    this.#unacked = undefined;
+    if (this.#socket.readyState === WebSocket.OPEN) {
+      this.#socket.send(this.#wire.encode(pending.epoch, { type: 'presented', frame: pending.frame }));
+    }
   }
 
   #publishIfReady() {
     const stage = this.#stage;
     if (!stage || !stage.ended || stage.pending !== 0) return;
     this.#published = stage.canvas;
+    this.#unacked = { frame: stage.frame, epoch: stage.epoch };
     this.#stage = undefined;
-    this.#blit();
-    if (this.#socket.readyState === WebSocket.OPEN) {
-      this.#socket.send(this.#wire.encode(stage.epoch, { type: 'presented', frame: stage.frame }));
-    }
+    this.#ackIfPainted();
   }
 
   #fail(message: string) {
@@ -173,7 +182,7 @@ export class DesktopLink {
     }
     if (record.type === 'tile') {
       const stage = this.#stage;
-      if (!stage || stage.frame !== record.frame) {
+      if (!stage || stage.epoch !== record.epoch) {
         this.#fail('Desktop record rejected');
         return;
       }
