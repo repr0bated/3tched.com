@@ -6,6 +6,7 @@
   import DesktopProvisioning from './DesktopProvisioning.svelte';
   import DesktopFrame from './DesktopFrame.svelte';
   import DesktopSettings from './DesktopSettings.svelte';
+  import SealsPanel from './SealsPanel.svelte';
   import { provisioningProps, setProvisioning } from '../app/provisioning';
   import { setDesktopSession } from '../app/session';
 
@@ -26,9 +27,13 @@
     DesktopFrame: {
       props: z.strictObject({}),
       description: 'Admitted desktop. Fills the chatbot canvas background while the workspace is attached.'
+    },
+    SealsPanel: {
+      props: z.strictObject({}),
+      description: "Agents' sealed reports with their tool calls, read from the Snowball ledger."
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel } });
 </script>
 
 <script lang="ts">
@@ -55,6 +60,8 @@
   const catalog = $derived(session?.catalog);
   const provisioning = $derived(session?.provisioning);
   const desktopMember = $derived(session?.desktopSurface);
+  const sealsSurface = $derived(session?.sealsSurface);
+  let showSeals = $state(false);
   let ownedLink = $state<DesktopLink | null>(null);
   setProvisioning(() => $provisioning!);
   setDesktopSession(() => session ?? null);
@@ -172,7 +179,19 @@
           } }} />
         </JsonUIProvider>
       {/if}
-      {#if galleryApi}
+      {#if $sealsSurface}
+        <nav class="gallery-switch" aria-label="View">
+          <button type="button" aria-pressed={!showSeals} onclick={() => (showSeals = false)}>Gallery</button>
+          <button type="button" aria-pressed={showSeals} onclick={() => (showSeals = true)}>Seals</button>
+        </nav>
+      {/if}
+      {#if $sealsSurface && showSeals}
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'seals', elements: {
+            seals: { type: 'SealsPanel', props: {} }
+          } }} />
+        </JsonUIProvider>
+      {:else if galleryApi}
         <nav class="gallery-switch" aria-label="Gallery">
           <button type="button" aria-pressed={galleryView === 'candidates'} onclick={() => (galleryView = 'candidates')}>Candidates</button>
           <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>

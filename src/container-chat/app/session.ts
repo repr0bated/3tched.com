@@ -3,6 +3,7 @@ import { get, writable, readonly } from 'svelte/store';
 import { DesktopLink } from './desktop-link';
 import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface';
 import { parseSurface, type PickerSurface } from '../shell/picker';
+import { parseSeals, parseSealsSurface, type SealsPage } from '../shell/seals';
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
@@ -160,6 +161,7 @@ export class Session {
     this.current.set(undefined);
     this.surface.set(value);
     this.desktopSurfaceBox.set(null);
+    this.sealsSurfaceBox.set(false);
   }
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
@@ -170,6 +172,9 @@ export class Session {
   private desktopSurfaceBox = writable<DesktopMember | null>(null);
   /** Catalog member sealed in the threetched purpose schema. Null until that blob declares it. */
   readonly desktopSurface = readonly(this.desktopSurfaceBox);
+  private sealsSurfaceBox = writable(false);
+  /** True once the pinned threetched blob declares the seals surface. */
+  readonly sealsSurface = readonly(this.sealsSurfaceBox);
   private desktopLinkBox = writable<DesktopLink | null>(null);
   /** The Open action's socket. Rerendering the chatbot does not clear it. */
   readonly desktopLink = readonly(this.desktopLinkBox);
@@ -378,7 +383,10 @@ export class Session {
             clearTimeout(deadline);
             received = true;
             this.replacePicker(f.schema_hash && f.catalog_hash ? parseSurface(f.value) : 'Unpinned chat picker schema.');
-            if (f.schema_hash && f.catalog_hash) this.desktopSurfaceBox.set(parseDesktopMember(f.value));
+            if (f.schema_hash && f.catalog_hash) {
+              this.desktopSurfaceBox.set(parseDesktopMember(f.value));
+              this.sealsSurfaceBox.set(parseSealsSurface(f.value));
+            }
           } else if (f.kind === 'heartbeat' && !received) {
             clearTimeout(deadline);
             received = true;
@@ -451,6 +459,13 @@ export class Session {
     const result = inner(receipt);
     if (generation !== this.generation) throw new Error('Chat picker changed.');
     return result;
+  }
+
+  /** Agents' sealed reports and tool calls, newest run first, read from the ledger. */
+  async listSeals(signal?: AbortSignal): Promise<SealsPage> {
+    const receipt = await this.call('snowball', 'list_seals', { limit: 50 }, signal);
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed seals receipt.');
+    return parseSeals(inner(receipt));
   }
 
   readContext(): Promise<Context> {
