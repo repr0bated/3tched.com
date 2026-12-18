@@ -38,7 +38,8 @@ work belongs in repr0bated/operation-dbus-proto, not here.
   never select a container in the browser or ask it for another credential.
   Use the page's own origin. The door runs sealed operations through that
   container's `/run/mounts/3tchedFS`. Chat posts only a conversation UUID, selected
-  mode and latest user UI message to `/api/chat`; the UUID is **not** the container's
+  mode, latest user UI message and the turn options `semantic_search`, `keep_memory`
+  and `max_seconds` (60 to 21600) to `/api/chat`; the UUID is **not** the container's
   lifetime session ID. Do not send browser identity headers, cookies or tenant IDs,
   add a listener, or substitute offline records if the door refuses a request.
 - **Dashboard and CLI:** `npm run build` remains the dashboard, including its

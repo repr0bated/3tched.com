@@ -118,7 +118,7 @@ describe("door chat adapter", () => {
       expect(calls.some(call => call.methodName === "PickerSelect")).toBe(false);
     },
   );
-  it("loads the picker and posts {id, messages, mode} without chat_router or chat_response", async () => {
+  it("loads the picker and posts {id, messages, mode, options} without chat_router or chat_response", async () => {
     const calls = mockDoor();
     const fetch = vi.fn(async () => sse());
     const original = globalThis.fetch;
@@ -179,7 +179,8 @@ describe("door chat adapter", () => {
     const bodies = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
     expect(bodies.map((body) => body.id)).toEqual([CONVERSATION, CONVERSATION]);
     const body = bodies[0];
-    expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode"]);
+    expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode", "options"]);
+    expect(body.options).toEqual({ semantic_search: false, keep_memory: false, max_seconds: 900 });
     expect(body.mode).toBe("project");
     expect(body.messages).toEqual([
       expect.objectContaining({

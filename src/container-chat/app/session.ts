@@ -498,6 +498,18 @@ export class Session {
     return context.mode;
   }
 
+  /**
+   * Delete the memory one chat thread kept across turns (sealed chat_sdk.ClearMemory).
+   * Resolves true when kept memory was cleared, false when the thread had none.
+   */
+  async clearThreadMemory(chatId: string): Promise<boolean> {
+    const receipt = await this.call('chat_sdk', 'ClearMemory', { chat_id: chatId });
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'Thread memory was not cleared.');
+    const cleared = inner(receipt).cleared;
+    if (typeof cleared !== 'boolean') throw new ReceiptError(receipt, 'The clear memory receipt had no result.');
+    return cleared;
+  }
+
   sendTurn(send: (mode: ChatMode) => Promise<void>) {
     return this.exclusive('turn', async () => {
       const generation = this.generation;

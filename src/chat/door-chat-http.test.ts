@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { chatTurnBody, collectDoorChatReply, doorChatApi, doorChatTransport } from "./door-chat-http";
+import { DEFAULT_TURN_OPTIONS, chatTurnBody, collectDoorChatReply, doorChatApi, doorChatTransport } from "./door-chat-http";
 
 const CONVERSATION = "11111111-1111-4111-8111-111111111111";
 
@@ -9,7 +9,8 @@ describe("door chat body", () => {
       { id: "earlier", role: "assistant", parts: [{ type: "text", text: "ignored" }] },
       { id: "user", role: "user", parts: [{ type: "text", text: "Hello" }] },
     ], "notebook_lm");
-    expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode"]);
+    expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode", "options"]);
+    expect(body.options).toEqual(DEFAULT_TURN_OPTIONS);
     expect(body.mode).toBe("notebook_lm");
     expect(body.id).toBe(CONVERSATION);
     const fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => new Response(
@@ -26,6 +27,7 @@ describe("door chat body", () => {
     const transport = doorChatTransport(() => ({
       api: doorChatApi("https://10.0.0.2:8090"),
       mode: "personal",
+      options: { semantic_search: true, keep_memory: true, max_seconds: 6 * 60 * 60 },
       headers: () => ({ "x-oia1": "QUJDRA==" }),
     }));
     const send = () => transport.sendMessages({
@@ -50,7 +52,8 @@ describe("door chat body", () => {
     expect(fetch.mock.calls[0][0]).toBe("https://10.0.0.2:8090/api/chat");
     const posted = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
     expect(posted.map((body) => body.id)).toEqual([CONVERSATION, CONVERSATION]);
-    expect(Object.keys(posted[0]).sort()).toEqual(["id", "messages", "mode"]);
+    expect(Object.keys(posted[0]).sort()).toEqual(["id", "messages", "mode", "options"]);
+    expect(posted[0].options).toEqual({ semantic_search: true, keep_memory: true, max_seconds: 21600 });
     expect(posted[0].mode).toBe("personal");
     expect(posted[0].messages.at(-1).parts).toEqual([{ type: "text", text: "Hello" }]);
     expect(new Headers((fetch.mock.calls[0][1] as RequestInit).headers).get("content-type")).toContain("application/json");
@@ -81,5 +84,15 @@ describe("door chat body", () => {
     expect(() => chatTurnBody(CONVERSATION, [
       { id: "user", role: "user", parts: [{ type: "text", text: "   " }] },
     ], "personal")).toThrow("no text");
+  });
+
+  it("refuses a turn time outside one minute to six hours before posting", () => {
+    const ask = [{ id: "user", role: "user" as const, parts: [{ type: "text" as const, text: "Hello" }] }];
+    for (const max_seconds of [59, 21601, 90.5]) {
+      expect(() => chatTurnBody(CONVERSATION, ask, "personal", { ...DEFAULT_TURN_OPTIONS, max_seconds }))
+        .toThrow("six hours");
+    }
+    expect(chatTurnBody(CONVERSATION, ask, "personal", { ...DEFAULT_TURN_OPTIONS, max_seconds: 21600 }).options.max_seconds)
+      .toBe(21600);
   });
 });

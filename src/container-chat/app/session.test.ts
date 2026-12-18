@@ -266,3 +266,17 @@ it('does not switch contexts during a turn or accept a mode outside admission', 
   await expect(session.selectContext('ui_render')).rejects.toThrow();
   expect(callMethod).toHaveBeenCalledTimes(1);
 });
+
+it('clears one thread\'s kept memory through the sealed chat_sdk.ClearMemory and refuses an unclear receipt', async () => {
+  const { session, callMethod } = setup();
+  const thread = '11111111-1111-4111-8111-111111111111';
+  callMethod.mockResolvedValueOnce(completed({ cleared: true }));
+  await expect(session.clearThreadMemory(thread)).resolves.toBe(true);
+  expect(callMethod).toHaveBeenLastCalledWith('chat_sdk', 'ClearMemory', { chat_id: thread });
+  callMethod.mockResolvedValueOnce(completed({ cleared: false }));
+  await expect(session.clearThreadMemory(thread)).resolves.toBe(false);
+  callMethod.mockResolvedValueOnce({ outcome: 'refused' });
+  await expect(session.clearThreadMemory(thread)).rejects.toBeInstanceOf(ReceiptError);
+  callMethod.mockResolvedValueOnce(completed({}));
+  await expect(session.clearThreadMemory(thread)).rejects.toThrow('no result');
+});

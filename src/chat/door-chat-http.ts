@@ -3,9 +3,31 @@ import { CHAT_MODES, type ChatMode } from "./chat-mode";
 
 const HYPHENATED_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Seconds a turn may run: one minute up to six hours, as the sealed chat_sdk.Turn allows. */
+export const TURN_SECONDS_MIN = 60;
+export const TURN_SECONDS_MAX = 6 * 60 * 60;
+export const TURN_SECONDS_DEFAULT = 15 * 60;
+
+/**
+ * Per-turn options the door passes to chat_sdk.Turn. Semantic (Qdrant/Voyage) search is
+ * off unless asked for; each turn starts with fresh memory unless the thread keeps it.
+ */
+export interface ChatTurnOptions {
+  semantic_search: boolean;
+  keep_memory: boolean;
+  max_seconds: number;
+}
+
+export const DEFAULT_TURN_OPTIONS: ChatTurnOptions = {
+  semantic_search: false,
+  keep_memory: false,
+  max_seconds: TURN_SECONDS_DEFAULT,
+};
+
 export interface DoorChatTarget {
   api: string;
   mode: ChatMode;
+  options?: ChatTurnOptions;
   headers?: () => Promise<Record<string, string>> | Record<string, string>;
 }
 
@@ -18,24 +40,32 @@ export function chatTurnBody(
   id: string,
   messages: UIMessage[],
   mode: ChatMode,
-): { id: string; messages: UIMessage[]; mode: ChatMode } {
+  options: ChatTurnOptions = DEFAULT_TURN_OPTIONS,
+): { id: string; messages: UIMessage[]; mode: ChatMode; options: ChatTurnOptions } {
   if (!HYPHENATED_UUID.test(id)) throw new Error("Chat id must be a hyphenated UUID.");
   if (!CHAT_MODES.some((entry) => entry.id === mode)) throw new Error("Chat mode must be a door mode id.");
+  const { semantic_search, keep_memory, max_seconds } = options;
+  if (typeof semantic_search !== "boolean" || typeof keep_memory !== "boolean") {
+    throw new Error("Turn options semantic_search and keep_memory must be true or false.");
+  }
+  if (!Number.isInteger(max_seconds) || max_seconds < TURN_SECONDS_MIN || max_seconds > TURN_SECONDS_MAX) {
+    throw new Error("Turn time must be whole seconds from one minute to six hours.");
+  }
   const latest = messages.at(-1);
   if (latest?.role !== "user" || !latest.parts.some((part) => part.type === "text" && part.text.trim())) {
     throw new Error("The chat message had no text to send.");
   }
-  return { id, messages: [latest], mode };
+  return { id, messages: [latest], mode, options: { semantic_search, keep_memory, max_seconds } };
 }
 
-/** One AI SDK transport. The posted JSON is only `{id, messages, mode}`. */
+/** One AI SDK transport. The posted JSON is only `{id, messages, mode, options}`. */
 export function doorChatTransport(current: () => DoorChatTarget | Promise<DoorChatTarget>): DefaultChatTransport<UIMessage> {
   return new DefaultChatTransport({
     api: "/api/chat",
     credentials: "omit",
     prepareSendMessagesRequest: async ({ id, messages }) => {
       const target = await current();
-      const body = chatTurnBody(id, messages, target.mode);
+      const body = chatTurnBody(id, messages, target.mode, target.options);
       const headers = target.headers ? await target.headers() : undefined;
       return {
         api: target.api,
