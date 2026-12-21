@@ -1,5 +1,5 @@
 import { FeedReducer, type FeedState, type Frame } from '../state/reducer';
-import { get, writable, readonly } from 'svelte/store';
+import { derived, get, writable, readonly } from 'svelte/store';
 import { DesktopLink } from './desktop-link';
 import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface';
 import { parseSurface, type PickerSurface } from '../shell/picker';
@@ -169,6 +169,8 @@ export class Session {
   private desktopBox = writable<DesktopView | undefined>(undefined);
   /** Committed desktop mode and phase. Only the private browser_desktop subscription writes this. */
   readonly desktop = readonly(this.desktopBox);
+  private desktopUnavailableBox = writable(false);
+  readonly desktopUnavailable = readonly(this.desktopUnavailableBox);
   private desktopSurfaceBox = writable<DesktopMember | null>(null);
   /** Catalog member sealed in the threetched purpose schema. Null until that blob declares it. */
   readonly desktopSurface = readonly(this.desktopSurfaceBox);
@@ -204,8 +206,23 @@ export class Session {
   /** Subscribe to the mounted private desktop publication. Chat frames cannot update it. */
   watchDesktop(): () => void {
     const controller = new AbortController();
+    this.desktopUnavailableBox.set(false);
+    // The private state and sealed canvas declaration can arrive in either order.
+    // Consume the login request once, never on disconnect or a catalog refresh.
+    let pending = true;
+    const unsubscribe = derived([this.desktop, this.desktopSurface], ([view, member]) =>
+      !!member && view?.mode === 'on_demand' && (view.phase === 'inactive' || view.phase === 'running')
+    ).subscribe(ready => {
+      if (!pending || !ready) return;
+      pending = false;
+      this.openDesktop();
+    });
     void this.followDesktop(controller.signal);
-    return () => controller.abort();
+    return () => {
+      unsubscribe();
+      controller.abort();
+      this.closeDesktop();
+    };
   }
 
   private async followDesktop(signal: AbortSignal) {
@@ -222,12 +239,17 @@ export class Session {
           const parsed = parseDesktopView(frame.value);
           if (parsed) this.desktopBox.set(parsed);
         }
-        return;
+        break;
       } catch (error) {
-        if (signal.aborted || !isRetryable(error) || retries >= MAX_RECONNECTS) return;
+        if (signal.aborted) return;
+        if (!isRetryable(error) || retries >= MAX_RECONNECTS) break;
         retries += 1;
         await waitForReconnect(retries, signal);
       }
+    }
+    if (!signal.aborted) {
+      this.desktopBox.set(undefined);
+      this.desktopUnavailableBox.set(true);
     }
   }
 

@@ -31,12 +31,15 @@
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    object-fit: cover;
   }
   p {
     position: absolute;
     left: 0.5rem;
-    bottom: 0.5rem;
+    top: 0.5rem;
     margin: 0;
+    background: var(--ink);
+    color: var(--paper);
+    padding: .2rem .45rem;
   }
 </style>

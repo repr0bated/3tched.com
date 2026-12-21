@@ -63,6 +63,8 @@
   const sealsSurface = $derived(session?.sealsSurface);
   let showSeals = $state(false);
   let ownedLink = $state<DesktopLink | null>(null);
+  const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
+  let toolsOpen = $state(false);
   setProvisioning(() => $provisioning!);
   setDesktopSession(() => session ?? null);
   const components = $derived($catalog?.components);
@@ -75,9 +77,14 @@
     if (!s) return;
     feeds = toStateTree(s.feeds);
     const stopFeeds = s.onFeeds((state) => (feeds = toStateTree(state)));
-    const stopLink = s.desktopLink.subscribe(value => { ownedLink = value; });
+    const stopDesktop = s.watchDesktop();
+    const stopLink = s.desktopLink.subscribe(value => {
+      ownedLink = value;
+      if (value) toolsOpen = false;
+    });
     return () => {
       stopFeeds();
+      stopDesktop();
       stopLink();
     };
   });
@@ -147,14 +154,13 @@
   });
 </script>
 {#snippet pickerView()}<ModelModePicker {session} ondone={() => (pickerOpen = false)} />{/snippet}
-<div class="page" style:--nav-h="{navSpec ? navHeight : 0}px">
-  <div bind:clientHeight={topHeight}>
+<div class="page" class:attached={showingDesktop} style:--nav-h="{navSpec ? navHeight : 0}px" style:--top-h="{topHeight}px">
+  <div class="header" bind:clientHeight={topHeight}>
     <TopBar bind:open={pickerOpen} children={picker ? pickerView : undefined} />
     <Canvas spec={navigationSpec} {components} label="Identity pages" compact />
   </div>
   <main class="canvas" aria-label="Canvas">
-    <div class="column">
-      {#if $desktopMember && ownedLink}
+      {#if showingDesktop}
         <div class="desktop-frame">
           <JsonUIProvider>
             <Renderer {registry} spec={{ root: 'desktop', elements: {
@@ -162,7 +168,12 @@
             } }} />
           </JsonUIProvider>
         </div>
+        <button class="tools" type="button" aria-expanded={toolsOpen} aria-controls="workspace-tools"
+          onclick={() => (toolsOpen = !toolsOpen)}>
+          {toolsOpen ? 'Hide tools' : 'Desktop & gallery'}
+        </button>
       {/if}
+    <div class="column" id="workspace-tools" hidden={showingDesktop && !toolsOpen}>
       {#if $provisioning}
         {#key $provisioning}
           <JsonUIProvider>
@@ -221,7 +232,7 @@
       {#if session}
         <ChatPanel
           {session}
-          onview={(next) => (spec = next)}
+          onview={(next) => { spec = next; if (next) toolsOpen = true; }}
           oncomplete={saveRendering}
         />
       {:else}
@@ -253,14 +264,40 @@
     background-image: radial-gradient(var(--pop-red) 1.75px, transparent 1.75px);
     background-size: 12px 12px;
   }
+  .attached .header {
+    position: sticky;
+    top: 0;
+    z-index: 7;
+    background: var(--paper);
+  }
+  .attached .canvas { padding: 0; }
   .desktop-frame {
-    position: absolute;
-    inset: 0;
+    position: fixed;
+    inset: var(--top-h) 0 var(--nav-h);
     z-index: 0;
   }
-  .column > :not(.desktop-frame) {
-    position: relative;
+  .tools {
+    position: fixed;
+    left: .75rem;
+    bottom: calc(var(--nav-h) + .5rem);
+    z-index: 5;
+    border: 3px solid var(--ink);
+    background: var(--pop-yellow);
+    color: var(--ink);
+    padding: .4rem .65rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .attached .column {
+    position: fixed;
+    inset: calc(var(--top-h) + .5rem) auto calc(var(--nav-h) + 4rem) .75rem;
     z-index: 1;
+    width: min(36rem, calc(100% - 1.5rem));
+    min-height: 0;
+    box-sizing: border-box;
+    overflow: auto;
+    border: var(--outline);
+    background: var(--paper);
   }
   .nav-row {
     position: fixed;

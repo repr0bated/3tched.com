@@ -15,12 +15,13 @@
     stop_pending: 'Stop pending'
   };
   const desktop = session?.desktop;
+  const unavailable = session?.desktopUnavailable;
   const link = session?.desktopLink;
   let held = $state(false);
   let committed = $state<DesktopView>();
   let choice = $state<{ revision: number; mode: DesktopMode }>();
   let busy = $state(false);
-  let status = $state('Waiting for the committed desktop state…');
+  let status = $state('');
   let error = $state('');
   let warning = $state<{ revision: number; confirmation: string }>();
   let expected = $state<DesktopView>();
@@ -41,7 +42,6 @@
   );
 
   onMount(() => {
-    const stop = session?.watchDesktop();
     const unsubscribe = desktop?.subscribe(next => {
       committed = next;
       if (expected && next && next.mode === expected.mode && next.phase === expected.phase && next.revision === expected.revision) {
@@ -50,7 +50,6 @@
     });
     const unheld = link?.subscribe(next => { held = next !== null; });
     return () => {
-      stop?.();
       unsubscribe?.();
       unheld?.();
     };
@@ -132,14 +131,15 @@
       <button type="button" disabled={busy || (!held && committed.phase !== 'attached')} onclick={disconnect}>Disconnect</button>
       <button type="button" disabled={held || busy || committed.mode !== 'on_demand' || (committed.phase !== 'inactive' && committed.phase !== 'running')} onclick={openDesktop}>Open desktop</button>
     {/await}
+  {:else if $unavailable}
+    <p role="alert">Desktop state unavailable. Check workspace access and the host-projected desktop mount.</p>
   {:else}
     <p>Waiting for the committed desktop state…</p>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if staleWarning}<p role="alert">The desktop changed. Review turning it off again.</p>{/if}
-  <p role="status">{shown}</p>
+  {#if shown}<p role="status">{shown}</p>{/if}
 </section>
-
 <style>
   section { margin-bottom: 1.25rem; }
   h2 { margin: 0 0 .5rem; }
