@@ -4,6 +4,14 @@ import { DEFAULT_TURN_OPTIONS, chatTurnBody, collectDoorChatReply, doorChatApi, 
 const CONVERSATION = "11111111-1111-4111-8111-111111111111";
 
 describe("door chat body", () => {
+  it("honors an explicit memory opt-out only for UI Render", () => {
+    const message = { id: "user", role: "user", parts: [{ type: "text", text: "Hello" }] } as const;
+    const messages = [{ ...message, parts: [...message.parts] }];
+    const off = { ...DEFAULT_TURN_OPTIONS, keep_memory: false };
+    expect(chatTurnBody(CONVERSATION, messages, "personal", off).options.keep_memory).toBe(true);
+    expect(chatTurnBody(CONVERSATION, messages, "ui_render").options.keep_memory).toBe(true);
+    expect(chatTurnBody(CONVERSATION, messages, "ui_render", off).options.keep_memory).toBe(false);
+  });
   it("posts the conversation id it was given and reuses it on the next send", async () => {
     const body = chatTurnBody(CONVERSATION, [
       { id: "earlier", role: "assistant", parts: [{ type: "text", text: "ignored" }] },
@@ -53,7 +61,7 @@ describe("door chat body", () => {
     const posted = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
     expect(posted.map((body) => body.id)).toEqual([CONVERSATION, CONVERSATION]);
     expect(Object.keys(posted[0]).sort()).toEqual(["id", "messages", "mode", "options"]);
-    expect(posted[0].options).toEqual({ semantic_search: true, keep_memory: false, max_seconds: 21600 });
+    expect(posted[0].options).toEqual({ semantic_search: true, keep_memory: true, max_seconds: 21600 });
     expect(posted[0].mode).toBe("personal");
     expect(posted[0].messages.at(-1).parts).toEqual([{ type: "text", text: "Hello" }]);
     expect(new Headers((fetch.mock.calls[0][1] as RequestInit).headers).get("content-type")).toContain("application/json");

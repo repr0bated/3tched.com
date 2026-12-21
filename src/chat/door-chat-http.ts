@@ -14,6 +14,7 @@ export const TURN_SECONDS_DEFAULT = 15 * 60;
  */
 export interface ChatTurnOptions {
   semantic_search: boolean;
+  keep_memory?: boolean;
   max_seconds: number;
 }
 
@@ -53,7 +54,8 @@ export function chatTurnBody(
   if (latest?.role !== "user" || !latest.parts.some((part) => part.type === "text" && part.text.trim())) {
     throw new Error("The chat message had no text to send.");
   }
-  return { id, messages: [latest], mode, options: { semantic_search, keep_memory: mode !== "personal", max_seconds } };
+  const keep_memory = mode !== "ui_render" || options.keep_memory !== false;
+  return { id, messages: [latest], mode, options: { semantic_search, keep_memory, max_seconds } };
 }
 
 /** One AI SDK transport. The posted JSON is only `{id, messages, mode, options}`. */

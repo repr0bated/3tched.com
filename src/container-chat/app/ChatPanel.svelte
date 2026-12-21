@@ -19,6 +19,7 @@
     oncomplete: (spec: Spec, mode: ChatMode) => void;
   } = $props();
   const active = $derived(session.active);
+  const context = $derived(session.context);
   const catalog = $derived(session.catalog);
   const select = $derived($catalog.components?.find(item => item.name === 'Select'));
   const registry = $derived(select ? defineRegistry(catalogFromSealed([select]), { components: { Select } as never }).registry : null);
@@ -47,12 +48,16 @@
     : null);
   const controls = createStateStore({
     semantic: DEFAULT_TURN_OPTIONS.semantic_search,
+    memory: true,
     time: turnTimes.find(item => item.seconds === DEFAULT_TURN_OPTIONS.max_seconds)?.label ?? turnTimes[0].label,
     clear: false
   });
   const controlElements: Spec['elements'] = {
     semantic: { type: 'Switch', props: {
       label: 'Semantic search (Qdrant)', name: 'semantic_search', checked: { $bindState: '/semantic' }
+    } },
+    memory: { type: 'Switch', props: {
+      label: 'Keep thread memory', name: 'keep_memory', checked: { $bindState: '/memory' }
     } },
     clear: { type: 'Button', props: { label: 'Clear thread memory', variant: 'outline', disabled: null },
       on: { press: { action: 'setState', params: { statePath: '/clear', value: true } } } },
@@ -63,12 +68,14 @@
   };
   // One spec per control, all on the same local state store.
   const controlSpecs: Spec[] = ['semantic', 'clear', 'time'].map(root => ({ root, elements: controlElements }));
+  const memorySpec = { root: 'memory', elements: controlElements };
   let clearing = $state(false);
   let clearNote = $state('');
   function turnOptions(): ChatTurnOptions {
     const time = turnTimes.find(item => item.label === controls.get('/time'));
     return {
       semantic_search: controls.get('/semantic') === true,
+      keep_memory: controls.get('/memory') !== false,
       max_seconds: (time ?? turnTimes[0]).seconds
     };
   }
@@ -153,14 +160,19 @@
 <div class="chat">
   <ol class="msgs" role="log" aria-live="polite" aria-label="Conversation">
     {#each chat.messages as m (m.id)}
+      {@const prose = getTextFromParts(m.parts)}
       <li class={m.role}>
         {#if m.role === 'user' && m.parts[0]?.type === 'text' && m.parts[1]?.type === 'text'}
           <div class="bubble">
             {m.parts[0].text}
             <details><summary>{m.parts[1].text.split(' (')[0]}</summary><pre>{m.parts[1].text}</pre></details>
           </div>
-        {:else}
-          <p class="bubble">{getTextFromParts(m.parts)}</p>
+        {:else if prose}
+          <p class="bubble">{prose}</p>
+        {:else if m.parts.some(part => part.type === 'data-spec')}
+          <p class="bubble">View returned on the canvas.</p>
+        {:else if turnMeta(m.metadata)?.status === 'complete'}
+          <p class="bubble" role="alert">No text or usable canvas was returned. For the workspace display, use Open desktop.</p>
         {/if}
       </li>
     {/each}
@@ -181,10 +193,11 @@
   {#if controlRegistry}
     <fieldset disabled={busy || clearing} class="attachment controls" aria-label="Turn settings">
       <JsonUIProvider store={controls}>
+        {#if $context?.mode === 'ui_render'}<Renderer registry={controlRegistry} spec={memorySpec} />{/if}
         {#each controlSpecs as spec (spec.root)}<Renderer registry={controlRegistry} {spec} />{/each}
       </JsonUIProvider>
       <p class="note" role="status" aria-live="polite">{clearing ? 'Clearing thread memory…' : clearNote ||
-        (session.mode === 'personal' ? 'Personal: thread memory off.' : 'Thread memory on.')}</p>
+        ($context?.mode === 'ui_render' ? 'Thread memory follows the switch for this turn.' : 'Thread memory on.')}</p>
     </fieldset>
   {/if}
   <form onsubmit={(e) => { e.preventDefault(); send(); }}>
