@@ -218,11 +218,50 @@ export class Session {
       this.openDesktop();
     });
     void this.followDesktop(controller.signal);
+    const initialize = writable(false);
+    const stopInitialization = derived([initialize, this.desktop], ([allowed, view]) =>
+      allowed && view?.revision === 0
+    ).subscribe(ready => {
+      if (!ready) return;
+      initialize.set(false);
+      void this.initializeDesktop(controller.signal);
+    });
+    void this.hydrateDesktop(controller.signal).then(allowed => initialize.set(allowed));
     return () => {
       unsubscribe();
+      stopInitialization();
       controller.abort();
       this.closeDesktop();
     };
+  }
+
+  private async hydrateDesktop(signal: AbortSignal) {
+    try {
+      // The mounted self-read publishes initial private state even when the
+      // workspace has no provisioning controls. Never render the receipt.
+      const receipt = await this.call('identity_sled', 'get_own_identity', {}, signal);
+      if (signal.aborted || receipt.outcome !== 'completed' || receipt.error) return false;
+      const target = import.meta.env.VITE_DESKTOP_ON_DEMAND_PRINCIPAL;
+      if (!target || inner(receipt).principal_id !== target) return false;
+      const { configure } = await this.desktopGrant(signal);
+      return configure && !signal.aborted;
+    } catch {
+      if (!signal.aborted && !get(this.desktop)) this.desktopUnavailableBox.set(true);
+      return false;
+    }
+  }
+
+  private async initializeDesktop(signal: AbortSignal) {
+    try {
+      // Only revision zero is unconfigured. A saved Off choice always wins,
+      // even if another tab changes it during this login.
+      const result = await this.changeDesktop({ mode: 'on_demand', expected_revision: 0 }, signal);
+      if (typeof result === 'string' && get(this.desktop)?.revision === 0) {
+        this.desktopUnavailableBox.set(true);
+      }
+    } catch {
+      if (!signal.aborted && !get(this.desktop)?.revision) this.desktopUnavailableBox.set(true);
+    }
   }
 
   private async followDesktop(signal: AbortSignal) {
@@ -237,7 +276,10 @@ export class Session {
             continue;
           }
           const parsed = parseDesktopView(frame.value);
-          if (parsed) this.desktopBox.set(parsed);
+          if (parsed) {
+            this.desktopBox.set(parsed);
+            this.desktopUnavailableBox.set(false);
+          }
         }
         break;
       } catch (error) {
