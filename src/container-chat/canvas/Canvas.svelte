@@ -13,8 +13,9 @@
     actions = [],
     feeds = {},
     label = 'Canvas',
-    compact = false
-  }: { spec?: Spec | null; components?: SealedComponent[]; actions?: SealedAction[]; feeds?: Record<string, unknown>; label?: string; compact?: boolean } = $props();
+    compact = false,
+    forma = false
+  }: { spec?: Spec | null; components?: SealedComponent[]; actions?: SealedAction[]; feeds?: Record<string, unknown>; label?: string; compact?: boolean; forma?: boolean } = $props();
 
   const all = $derived(components.length ? withComicComponents(components) : []);
   const sealedNames = $derived(new Set(all.map((c) => c.name)));
@@ -24,7 +25,7 @@
   );
 </script>
 
-<div class="canvas-area" class:compact role="region" aria-live="polite" aria-label={label}>
+<div class="canvas-area" class:compact class:forma-chat={forma} role="region" aria-live="polite" aria-label={label}>
   {#if spec && registry}
     <JsonUIProvider initialState={{ plugins: feeds }}>
       <Renderer {spec} {registry} />

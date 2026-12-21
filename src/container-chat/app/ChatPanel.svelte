@@ -15,7 +15,7 @@
 
   let { session, onview, oncomplete }: {
     session: Session;
-    onview: (spec: Spec) => void;
+    onview: (spec: Spec, mode: ChatMode) => void;
     oncomplete: (spec: Spec, mode: ChatMode) => void;
   } = $props();
   const active = $derived(session.active);
@@ -118,7 +118,8 @@
   $effect(() => {
     if (latest?.role !== 'assistant') return;
     const spec = buildSpecFromParts(latest.parts);
-    if (spec) untrack(() => onview(spec));
+    const mode = turnMode;
+    if (spec && mode) untrack(() => onview(spec, mode));
   });
 
   async function send() {

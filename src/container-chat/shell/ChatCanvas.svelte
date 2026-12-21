@@ -49,10 +49,17 @@
   import { builtInSkeleton, splitSpec, type Slot } from './skeleton';
   import type { DesktopLink } from '../app/desktop-link';
   import type { Session } from '../app/session';
+  import type { ChatMode } from '../../chat/chat-mode';
+  import '../canvas/forma.css';
   import { toStateTree } from '../state/reducer';
   import type { Spec } from '@json-render/svelte';
   let { session = null, openChat = false }: { session?: Session | null; openChat?: boolean } = $props();
   let spec = $state<Spec | null>(null);
+  // A gallery preview has no originating turn. A mode change must never
+  // restyle a generator response as an ordinary chat response or vice versa.
+  let viewMode = $state<ChatMode>();
+  const context = $derived(session?.context);
+  const forma = $derived(viewMode !== undefined && viewMode !== 'ui_render' && viewMode === $context?.mode);
   // Gallery mutations happen once on a completed render, never on a partial patch.
   let galleryRevision = $state(0);
   let saveStatus = $state.raw<{ gallery: Gallery; message: string; error?: boolean }>();
@@ -106,7 +113,7 @@
   }
   setGallery(() => ({
     api: galleryApi!, components: components!, feeds, canPreview,
-    show: (shown) => { spec = shown; }
+    show: (shown) => { viewMode = undefined; spec = shown; }
   }));
   async function saveRendering(next: Spec) {
     const gallery = galleryApi;
@@ -207,7 +214,7 @@
           <button type="button" aria-pressed={galleryView === 'candidates'} onclick={() => (galleryView = 'candidates')}>Candidates</button>
           <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>
         </nav>
-        {#if views.canvas}<Canvas spec={views.canvas} {components} {feeds} />{/if}
+        {#if views.canvas}<Canvas spec={views.canvas} {components} {feeds} {forma} />{/if}
         {#if saveStatus?.gallery === galleryApi}
           <p class="panel" role={saveStatus.error ? 'alert' : 'status'}>{saveStatus.message}</p>
         {/if}
@@ -232,7 +239,7 @@
       {#if session}
         <ChatPanel
           {session}
-          onview={(next) => { spec = next; if (next) toolsOpen = true; }}
+          onview={(next, mode) => { viewMode = mode; spec = next; toolsOpen = true; }}
           oncomplete={saveRendering}
         />
       {:else}

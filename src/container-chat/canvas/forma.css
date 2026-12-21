@@ -1,0 +1,47 @@
+@import './forma-tokens.css';
+
+/* Only the active chat reply opts in. Keep the spec, saved candidates,
+   host controls, navigation, and UI Generator styling independent. */
+.canvas-area.forma-chat {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-x: auto;
+  font-size: var(--forma-text-base);
+  overflow-wrap: anywhere;
+}
+
+.forma-chat :is(.stack, .grid) {
+  --chat-gap: var(--forma-base);
+  min-width: 0;
+  /* The registry sets stack gaps inline for every other surface. */
+  gap: var(--chat-gap) !important;
+}
+.forma-chat .stack[data-gap="none"] { --chat-gap: 0; }
+.forma-chat :is(.stack, .grid)[data-gap="sm"] { --chat-gap: var(--forma-xs); }
+.forma-chat :is(.stack, .grid)[data-gap="lg"] { --chat-gap: var(--forma-lg); }
+.forma-chat :is(.stack, .grid)[data-gap="xl"] { --chat-gap: var(--forma-xl); }
+.forma-chat :is(.stack, .grid) > * { min-width: 0; margin-block: 0; }
+
+.forma-chat .panel.card { padding: var(--forma-base); }
+.forma-chat .card > h3 { font-size: var(--forma-text-xl); }
+.forma-chat .text { line-height: 1.6; max-width: 70ch; }
+.forma-chat .text.lead { font-size: var(--forma-text-lg); }
+.forma-chat .text.muted { opacity: 1; color: var(--pop-blue); }
+.forma-chat .heading.display {
+  color: var(--pop-blue);
+  text-shadow: 2px 2px 0 var(--pop-yellow);
+  -webkit-text-stroke: 0;
+  line-height: 1.2;
+}
+.forma-chat h1.heading { font-size: var(--forma-text-4xl); }
+.forma-chat h2.heading { font-size: var(--forma-text-3xl); }
+.forma-chat h3.heading { font-size: var(--forma-text-2xl); }
+.forma-chat h4.heading { font-size: var(--forma-text-xl); }
+.forma-chat .tbl :is(th, td) { padding: var(--forma-xs) var(--forma-sm); }
+.forma-chat .tbl caption { text-align: start; font-size: var(--forma-text-lg); }
+
+@container (max-width: 36rem) {
+  .forma-chat .panel.card { padding: var(--forma-sm); }
+  .forma-chat .grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .forma-chat .stack { flex-wrap: wrap; }
+}
