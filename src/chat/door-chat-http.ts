@@ -10,17 +10,15 @@ export const TURN_SECONDS_DEFAULT = 15 * 60;
 
 /**
  * Per-turn options the door passes to chat_sdk.Turn. Semantic (Qdrant/Voyage) search is
- * off unless asked for; each turn starts with fresh memory unless the thread keeps it.
+ * off unless asked for. Thread retention follows the admitted chat mode.
  */
 export interface ChatTurnOptions {
   semantic_search: boolean;
-  keep_memory: boolean;
   max_seconds: number;
 }
 
 export const DEFAULT_TURN_OPTIONS: ChatTurnOptions = {
   semantic_search: false,
-  keep_memory: false,
   max_seconds: TURN_SECONDS_DEFAULT,
 };
 
@@ -41,12 +39,12 @@ export function chatTurnBody(
   messages: UIMessage[],
   mode: ChatMode,
   options: ChatTurnOptions = DEFAULT_TURN_OPTIONS,
-): { id: string; messages: UIMessage[]; mode: ChatMode; options: ChatTurnOptions } {
+): { id: string; messages: UIMessage[]; mode: ChatMode; options: ChatTurnOptions & { keep_memory: boolean } } {
   if (!HYPHENATED_UUID.test(id)) throw new Error("Chat id must be a hyphenated UUID.");
   if (!CHAT_MODES.some((entry) => entry.id === mode)) throw new Error("Chat mode must be a door mode id.");
-  const { semantic_search, keep_memory, max_seconds } = options;
-  if (typeof semantic_search !== "boolean" || typeof keep_memory !== "boolean") {
-    throw new Error("Turn options semantic_search and keep_memory must be true or false.");
+  const { semantic_search, max_seconds } = options;
+  if (typeof semantic_search !== "boolean") {
+    throw new Error("Turn option semantic_search must be true or false.");
   }
   if (!Number.isInteger(max_seconds) || max_seconds < TURN_SECONDS_MIN || max_seconds > TURN_SECONDS_MAX) {
     throw new Error("Turn time must be whole seconds from one minute to six hours.");
@@ -55,7 +53,7 @@ export function chatTurnBody(
   if (latest?.role !== "user" || !latest.parts.some((part) => part.type === "text" && part.text.trim())) {
     throw new Error("The chat message had no text to send.");
   }
-  return { id, messages: [latest], mode, options: { semantic_search, keep_memory, max_seconds } };
+  return { id, messages: [latest], mode, options: { semantic_search, keep_memory: mode !== "personal", max_seconds } };
 }
 
 /** One AI SDK transport. The posted JSON is only `{id, messages, mode, options}`. */

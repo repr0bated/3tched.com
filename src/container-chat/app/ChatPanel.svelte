@@ -31,7 +31,7 @@
       placeholder: null, value: { $bindState: '/reference' }, checks: null, validateOn: null
     } }
   } };
-  // Turn controls: Qdrant search, memory kept across this thread's turns, and how long a turn may run.
+  // Semantic search is independent of the thread's mode-based retention.
   const turnTimes = [
     { label: '15 minutes', seconds: 15 * 60 },
     { label: '1 hour', seconds: 60 * 60 },
@@ -47,16 +47,12 @@
     : null);
   const controls = createStateStore({
     semantic: DEFAULT_TURN_OPTIONS.semantic_search,
-    keep: DEFAULT_TURN_OPTIONS.keep_memory,
     time: turnTimes.find(item => item.seconds === DEFAULT_TURN_OPTIONS.max_seconds)?.label ?? turnTimes[0].label,
     clear: false
   });
   const controlElements: Spec['elements'] = {
     semantic: { type: 'Switch', props: {
       label: 'Semantic search (Qdrant)', name: 'semantic_search', checked: { $bindState: '/semantic' }
-    } },
-    keep: { type: 'Switch', props: {
-      label: 'Keep memory in this thread', name: 'keep_memory', checked: { $bindState: '/keep' }
     } },
     clear: { type: 'Button', props: { label: 'Clear thread memory', variant: 'outline', disabled: null },
       on: { press: { action: 'setState', params: { statePath: '/clear', value: true } } } },
@@ -66,14 +62,13 @@
     } }
   };
   // One spec per control, all on the same local state store.
-  const controlSpecs: Spec[] = ['semantic', 'keep', 'clear', 'time'].map(root => ({ root, elements: controlElements }));
+  const controlSpecs: Spec[] = ['semantic', 'clear', 'time'].map(root => ({ root, elements: controlElements }));
   let clearing = $state(false);
   let clearNote = $state('');
   function turnOptions(): ChatTurnOptions {
     const time = turnTimes.find(item => item.label === controls.get('/time'));
     return {
       semantic_search: controls.get('/semantic') === true,
-      keep_memory: controls.get('/keep') === true,
       max_seconds: (time ?? turnTimes[0]).seconds
     };
   }
@@ -182,7 +177,8 @@
       <JsonUIProvider store={controls}>
         {#each controlSpecs as spec (spec.root)}<Renderer registry={controlRegistry} {spec} />{/each}
       </JsonUIProvider>
-      <p class="note" role="status" aria-live="polite">{clearing ? 'Clearing thread memory…' : clearNote}</p>
+      <p class="note" role="status" aria-live="polite">{clearing ? 'Clearing thread memory…' : clearNote ||
+        (session.mode === 'personal' ? 'Personal: thread memory off.' : 'Thread memory on.')}</p>
     </fieldset>
   {/if}
   <form onsubmit={(e) => { e.preventDefault(); send(); }}>

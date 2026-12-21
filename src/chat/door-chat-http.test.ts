@@ -10,7 +10,7 @@ describe("door chat body", () => {
       { id: "user", role: "user", parts: [{ type: "text", text: "Hello" }] },
     ], "notebook_lm");
     expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode", "options"]);
-    expect(body.options).toEqual(DEFAULT_TURN_OPTIONS);
+    expect(body.options).toEqual({ ...DEFAULT_TURN_OPTIONS, keep_memory: true });
     expect(body.mode).toBe("notebook_lm");
     expect(body.id).toBe(CONVERSATION);
     const fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => new Response(
@@ -27,7 +27,7 @@ describe("door chat body", () => {
     const transport = doorChatTransport(() => ({
       api: doorChatApi("https://10.0.0.2:8090"),
       mode: "personal",
-      options: { semantic_search: true, keep_memory: true, max_seconds: 6 * 60 * 60 },
+      options: { semantic_search: true, max_seconds: 6 * 60 * 60 },
       headers: () => ({ "x-oia1": "QUJDRA==" }),
     }));
     const send = () => transport.sendMessages({
@@ -53,7 +53,7 @@ describe("door chat body", () => {
     const posted = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
     expect(posted.map((body) => body.id)).toEqual([CONVERSATION, CONVERSATION]);
     expect(Object.keys(posted[0]).sort()).toEqual(["id", "messages", "mode", "options"]);
-    expect(posted[0].options).toEqual({ semantic_search: true, keep_memory: true, max_seconds: 21600 });
+    expect(posted[0].options).toEqual({ semantic_search: true, keep_memory: false, max_seconds: 21600 });
     expect(posted[0].mode).toBe("personal");
     expect(posted[0].messages.at(-1).parts).toEqual([{ type: "text", text: "Hello" }]);
     expect(new Headers((fetch.mock.calls[0][1] as RequestInit).headers).get("content-type")).toContain("application/json");

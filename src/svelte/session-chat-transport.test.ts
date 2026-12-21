@@ -62,7 +62,7 @@ describe("sessionChatTransport", () => {
     ]);
     const body = bodies[0];
     expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode", "options"]);
-    expect(body.options).toEqual({ semantic_search: false, keep_memory: false, max_seconds: 900 });
+    expect(body.options).toEqual({ semantic_search: false, keep_memory: true, max_seconds: 900 });
     expect(body.mode).toBe("ui_render");
     expect(body.messages.at(-1).parts).toEqual([{ type: "text", text: "Hello" }]);
     expect(fetch.mock.calls[0][0]).toBe("https://10.0.0.2:8090/api/chat");

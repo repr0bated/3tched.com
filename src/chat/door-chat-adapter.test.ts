@@ -180,7 +180,7 @@ describe("door chat adapter", () => {
     expect(bodies.map((body) => body.id)).toEqual([CONVERSATION, CONVERSATION]);
     const body = bodies[0];
     expect(Object.keys(body).sort()).toEqual(["id", "messages", "mode", "options"]);
-    expect(body.options).toEqual({ semantic_search: false, keep_memory: false, max_seconds: 900 });
+    expect(body.options).toEqual({ semantic_search: false, keep_memory: true, max_seconds: 900 });
     expect(body.mode).toBe("project");
     expect(body.messages).toEqual([
       expect.objectContaining({

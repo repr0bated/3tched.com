@@ -32,9 +32,9 @@ export const CHAT_MODES: Array<{ id: ChatMode; label: string; hint: string }> = 
   { id: "personal", label: "Personal", hint: "Your memory, in the main namespace unless you choose another" },
   { id: "project", label: "Project", hint: "A project you own or were invited to" },
   { id: "control_plane", label: "Control plane", hint: "Requires the control-plane grant" },
-  { id: "accountability", label: "Accountability", hint: "Ledger view; memory is read-only" },
+  { id: "accountability", label: "Accountability", hint: "Thread memory on; ledger access is read-only" },
   { id: "notebook_lm", label: "NotebookLM", hint: "The selected notebook" },
-  { id: "ui_render", label: "UI render", hint: "Explore candidate interfaces; no memory read or written" },
+  { id: "ui_render", label: "UI render", hint: "Explore candidate interfaces with thread memory" },
 ];
 
 export interface ResolvedChatContext {
