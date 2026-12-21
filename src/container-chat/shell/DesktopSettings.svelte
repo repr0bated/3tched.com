@@ -25,7 +25,7 @@
   let error = $state('');
   let warning = $state<{ revision: number; confirmation: string }>();
   let expected = $state<DesktopView>();
-  const grant = session?.desktopGrant() ?? Promise.resolve({ configure: false });
+  const configure = session?.desktopConfigure;
   const selected = $derived(committed && choice?.revision === committed.revision ? choice.mode : (committed?.mode ?? 'off'));
   const liveWarning = $derived(warning && committed && warning.revision === committed.revision ? warning : undefined);
   const staleWarning = $derived(!!warning && !!committed && warning.revision !== committed.revision);
@@ -107,30 +107,33 @@
   <h2>Desktop</h2>
   {#if committed}
     <p>Desired mode: {committed.mode === 'off' ? 'Off (no graphics)' : 'On demand'}. Actual phase: {phases[committed.phase]}. Revision {committed.revision}.</p>
-    {#await grant}
+    {#if $configure === undefined}
       <p role="status">Checking whether desktop settings are granted…</p>
-    {:then access}
+    {:else}
       <form onsubmit={(event) => { event.preventDefault(); void submit(selected); }}>
-        <fieldset disabled={!access.configure || busy || !!liveWarning}>
+        <fieldset disabled={!$configure || busy || !!liveWarning}>
           <legend>Desktop setting</legend>
           <label><input type="radio" name="desktop-mode" value="off" checked={selected === 'off'} onchange={() => choice = { revision: committed.revision, mode: 'off' }} /> Off (no graphics)</label>
           <label><input type="radio" name="desktop-mode" value="on_demand" checked={selected === 'on_demand'} onchange={() => choice = { revision: committed.revision, mode: 'on_demand' }} /> On demand</label>
         </fieldset>
-        {#if !access.configure}<p>Desktop settings are read only.</p>{/if}
+        {#if !$configure}<p>Desktop settings are read only.</p>{/if}
         {#if liveWarning}
           <p id="desktop-warning">Turning off Desktop closes its applications. Unsaved work in the desktop may be lost. Chat stays open.</p>
           <button type="button" disabled={busy} aria-describedby="desktop-warning" onclick={() => void submit('off', liveWarning.confirmation)}>Confirm turn off</button>
           <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
         {:else}
-          <button type="submit" disabled={!access.configure || busy || (selected === committed.mode && !pendingStop)}>{selected === 'off' ? 'Turn off Desktop' : 'Allow desktop on demand'}</button>
+          <button type="submit" disabled={!$configure || busy || (selected === committed.mode && !pendingStop)}>{selected === 'off' ? 'Turn off Desktop' : 'Allow desktop on demand'}</button>
           {#if committed.phase === 'stop_pending'}
-            <button type="button" disabled={!access.configure || busy} onclick={() => void submit('off')}>Retry stop</button>
+            <button type="button" disabled={!$configure || busy} onclick={() => void submit('off')}>Retry stop</button>
           {/if}
         {/if}
       </form>
       <button type="button" disabled={busy || (!held && committed.phase !== 'attached')} onclick={disconnect}>Disconnect</button>
       <button type="button" disabled={held || busy || committed.mode !== 'on_demand' || (committed.phase !== 'inactive' && committed.phase !== 'running')} onclick={openDesktop}>Open desktop</button>
-    {/await}
+      {#if $unavailable && !held}
+        <p role="alert">{committed.mode === 'off' ? 'Desktop setup was not confirmed.' : 'The desktop connection ended. Select Open desktop to reconnect.'}</p>
+      {/if}
+    {/if}
   {:else if $unavailable}
     <p role="alert">Desktop state unavailable. Check workspace access and the host-projected desktop mount.</p>
   {:else}

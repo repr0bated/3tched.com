@@ -9,22 +9,6 @@ const state = (view: DesktopView) => ({
   kind: 'initial' as const, plugin_id: 'browser_desktop', object_path: '/', state_generation: 1n, value: view
 });
 
-function catalog(configure: boolean, open: boolean) {
-  const operation = (method: string, granted: boolean) => ({
-    method, currently_granted: granted,
-    call_path: `plugins/browser_desktop/operations/${method}/call`,
-    metadata_path: `plugins/browser_desktop/operations/${method}/metadata.json`
-  });
-  const plugin = {
-    plugin_id: 'browser_desktop', object_hash: 'object', schema_hash: 'schema', schema: {},
-    state: 'not_requested', operations: [operation('set_mode', configure), operation('open', open)]
-  };
-  return { views: [
-    { view_id: '3tchedFS', source_catalog_hash: 'catalog', source_catalog_generation: 1, plugins: [plugin] },
-    { view_id: 'threetchedFS', source_catalog_hash: 'catalog', source_catalog_generation: 1, plugins: [] }
-  ] };
-}
-
 function fixture(initial: DesktopView, options?: { configure?: boolean; open?: boolean; reply?: (input: unknown) => unknown }) {
   const configure = options?.configure ?? true;
   const open = options?.open ?? true;
@@ -32,7 +16,9 @@ function fixture(initial: DesktopView, options?: { configure?: boolean; open?: b
   const end = Promise.withResolvers<void>();
   const callMethod = vi.fn<Door['callMethod']>(async (plugin, method, input) => {
     if (plugin === 'json_render' && method === 'list_components') return completed({ components: [] });
-    if (plugin === 'fuse' && method === 'get_catalog') return completed(catalog(configure, open));
+    if (plugin === 'identity_sled' && method === 'get_own_identity') return completed({
+      held_capabilities: [...(configure ? ['cap.desktop.configure@v1'] : []), ...(open ? ['cap.desktop.view@v1'] : [])]
+    });
     if (plugin === 'browser_desktop' && method === 'set_mode') return completed(options?.reply?.(input) ?? { state: initial });
     if (plugin === 'browser_desktop' && method === 'open') return completed({});
     throw new Error(`Unexpected door call ${plugin}.${method}`);

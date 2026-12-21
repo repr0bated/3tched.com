@@ -10,8 +10,6 @@ import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
 import { createContext } from 'svelte';
 import { provisioningFor } from './provisioning';
-import { isRunnable } from '../catalog/runnable';
-import { parseMountedCatalog } from '../../chat/mounted-catalog-contract';
 
 export const [getDesktopSession, setDesktopSession] = createContext<() => Session | null>();
 
@@ -171,6 +169,8 @@ export class Session {
   readonly desktop = readonly(this.desktopBox);
   private desktopUnavailableBox = writable(false);
   readonly desktopUnavailable = readonly(this.desktopUnavailableBox);
+  private desktopConfigureBox = writable<boolean | undefined>(undefined);
+  readonly desktopConfigure = readonly(this.desktopConfigureBox);
   private desktopSurfaceBox = writable<DesktopMember | null>(null);
   /** Catalog member sealed in the threetched purpose schema. Null until that blob declares it. */
   readonly desktopSurface = readonly(this.desktopSurfaceBox);
@@ -207,6 +207,7 @@ export class Session {
   watchDesktop(): () => void {
     const controller = new AbortController();
     this.desktopUnavailableBox.set(false);
+    this.desktopConfigureBox.set(undefined);
     // The private state and sealed canvas declaration can arrive in either order.
     // Consume the login request once, never on disconnect or a catalog refresh.
     let pending = true;
@@ -240,14 +241,24 @@ export class Session {
       // The mounted self-read publishes initial private state even when the
       // workspace has no provisioning controls. Never render the receipt.
       const receipt = await this.call('identity_sled', 'get_own_identity', {}, signal);
-      if (signal.aborted || receipt.outcome !== 'completed' || receipt.error) return false;
+      if (signal.aborted) return false;
+      if (receipt.outcome !== 'completed' || receipt.error) {
+        this.desktopUnavailableBox.set(true);
+        return false;
+      }
+      // The mounted self-read reports the caller's actual grants. The guest
+      // FUSE operations are filesystem methods, not a get_catalog service.
+      const { principal_id, held_capabilities } = inner(receipt);
+      const configure = Array.isArray(held_capabilities) && held_capabilities.includes('cap.desktop.configure@v1');
+      this.desktopConfigureBox.set(configure);
       const target = import.meta.env.VITE_DESKTOP_ON_DEMAND_PRINCIPAL;
-      if (!target || inner(receipt).principal_id !== target) return false;
-      const { configure } = await this.desktopGrant(signal);
-      return configure && !signal.aborted;
+      return !!target && principal_id === target && configure &&
+        held_capabilities.includes('cap.desktop.view@v1') && held_capabilities.includes('cap.desktop.start@v1');
     } catch {
       if (!signal.aborted && !get(this.desktop)) this.desktopUnavailableBox.set(true);
       return false;
+    } finally {
+      if (!signal.aborted && get(this.desktopConfigureBox) === undefined) this.desktopConfigureBox.set(false);
     }
   }
 
@@ -295,19 +306,6 @@ export class Session {
     }
   }
 
-  async desktopGrant(signal?: AbortSignal): Promise<{ configure: boolean }> {
-    try {
-      const receipt = await this.call('fuse', 'get_catalog', { plugin: 'browser_desktop' }, signal);
-      signal?.throwIfAborted();
-      if (receipt.outcome !== 'completed') return { configure: false };
-      const { views } = parseMountedCatalog(inner(receipt), 'browser_desktop');
-      const plugin = views.flatMap(view => view.plugins).find(entry => entry.plugin_id === 'browser_desktop');
-      const matches = plugin?.operations.filter(entry => entry.method === 'set_mode') ?? [];
-      return { configure: matches.length === 1 && isRunnable(matches[0]) };
-    } catch {
-      return { configure: false };
-    }
-  }
 
   async changeDesktop(input: { mode: DesktopMode; expected_revision: number; confirmation?: string }, signal?: AbortSignal) {
     const args: Record<string, unknown> = { mode: input.mode, expected_revision: input.expected_revision };
@@ -330,8 +328,11 @@ export class Session {
     if (view?.mode !== 'on_demand' || (view.phase !== 'inactive' && view.phase !== 'running')) return;
     const link = DesktopLink.connect();
     void link.ended.then(() => {
-      if (get(this.desktopLinkBox) === link) this.desktopLinkBox.set(null);
+      if (get(this.desktopLinkBox) !== link) return;
+      this.desktopLinkBox.set(null);
+      this.desktopUnavailableBox.set(true);
     });
+    this.desktopUnavailableBox.set(false);
     this.desktopLinkBox.set(link);
   }
 

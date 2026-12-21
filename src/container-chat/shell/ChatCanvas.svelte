@@ -72,6 +72,14 @@
   let ownedLink = $state<DesktopLink | null>(null);
   const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
   let toolsOpen = $state(false);
+  let workspace: HTMLDivElement;
+  function showTurn(next: Spec, mode: ChatMode) {
+    viewMode = mode;
+    spec = next;
+    showSeals = false;
+    toolsOpen = true;
+    workspace.scrollTop = 0;
+  }
   setProvisioning(() => $provisioning!);
   setDesktopSession(() => session ?? null);
   const components = $derived($catalog?.components);
@@ -87,7 +95,7 @@
     const stopDesktop = s.watchDesktop();
     const stopLink = s.desktopLink.subscribe(value => {
       ownedLink = value;
-      if (value) toolsOpen = false;
+      if (value && !spec) toolsOpen = false;
     });
     return () => {
       stopFeeds();
@@ -180,7 +188,10 @@
           {toolsOpen ? 'Hide tools' : 'Desktop & gallery'}
         </button>
       {/if}
-    <div class="column" id="workspace-tools" hidden={showingDesktop && !toolsOpen}>
+    <div bind:this={workspace} class="column" id="workspace-tools" hidden={showingDesktop && !toolsOpen}>
+      {#if views.canvas && components && !showSeals}
+        <Canvas spec={views.canvas} {components} {feeds} {forma} />
+      {/if}
       {#if $provisioning}
         {#key $provisioning}
           <JsonUIProvider>
@@ -214,7 +225,6 @@
           <button type="button" aria-pressed={galleryView === 'candidates'} onclick={() => (galleryView = 'candidates')}>Candidates</button>
           <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>
         </nav>
-        {#if views.canvas}<Canvas spec={views.canvas} {components} {feeds} {forma} />{/if}
         {#if saveStatus?.gallery === galleryApi}
           <p class="panel" role={saveStatus.error ? 'alert' : 'status'}>{saveStatus.message}</p>
         {/if}
@@ -239,7 +249,7 @@
       {#if session}
         <ChatPanel
           {session}
-          onview={(next, mode) => { viewMode = mode; spec = next; toolsOpen = true; }}
+          onview={showTurn}
           oncomplete={saveRendering}
         />
       {:else}

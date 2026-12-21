@@ -106,7 +106,12 @@
     onFinish({ message, isAbort, isDisconnect, isError }) {
       if (disposed || !turnMode || isAbort || isDisconnect || isError || turnMeta(message.metadata)?.status !== 'complete') return;
       const spec = buildSpecFromParts(message.parts);
-      if (spec) oncomplete(spec, turnMode);
+      if (spec) {
+        // The door emits the receipt's patches immediately before finish.
+        // Publish before send() clears turnMode, even when Svelte batches both.
+        onview(spec, turnMode);
+        oncomplete(spec, turnMode);
+      }
     },
   });
   onDestroy(() => { disposed = true; stopClearWatch(); void chat.stop(); });
@@ -116,10 +121,10 @@
   const meta = $derived(latest?.role === 'assistant' ? turnMeta(latest.metadata) : null);
   const phase = $derived(turnStatus(chat.status, meta, chat.error));
   $effect(() => {
-    if (latest?.role !== 'assistant') return;
+    if (chat.status !== 'streaming' || latest?.role !== 'assistant') return;
     const spec = buildSpecFromParts(latest.parts);
     const mode = turnMode;
-    if (spec && mode) untrack(() => onview(spec, mode));
+    if (spec?.elements[spec.root] && mode) untrack(() => onview(spec, mode));
   });
 
   async function send() {
