@@ -47,6 +47,14 @@ const toolCall = z.object({
   ok: z.boolean()
 });
 
+const signature = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('unsigned') }),
+  z.object({ status: z.literal('verified'), perspective_pubkey: z.string() }),
+  z.object({ status: z.literal('invalid'), reason: z.string() })
+]);
+
+export type SealSignature = z.infer<typeof signature>;
+
 const entry = <T extends z.ZodTypeAny>(seal: T) => z.object({
   event_id: z.union([z.number(), z.string()]).transform(String),
   event_hash: z.string(),
@@ -54,6 +62,7 @@ const entry = <T extends z.ZodTypeAny>(seal: T) => z.object({
   timestamp: z.string(),
   actor_id: z.string(),
   operation_id: z.string(),
+  signature,
   seal
 });
 

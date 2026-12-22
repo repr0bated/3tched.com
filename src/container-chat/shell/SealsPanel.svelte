@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getDesktopSession } from '../app/session';
-  import type { SealedRun } from './seals';
+  import type { SealedRun, SealSignature } from './seals';
 
   let { props: _props }: { props: Record<string, never> } = $props();
   const session = getDesktopSession()();
@@ -39,6 +39,12 @@
   });
 
   const short = (hash: string) => hash.slice(0, 12);
+  const signed = (signature: SealSignature) =>
+    signature.status === 'verified'
+      ? `signed ${short(signature.perspective_pubkey)}`
+      : signature.status === 'invalid'
+        ? `signature invalid: ${signature.reason}`
+        : 'unsigned';
   const when = (stamp: string) => {
     const date = new Date(stamp);
     return Number.isNaN(date.getTime()) ? stamp : date.toLocaleString();
@@ -50,7 +56,7 @@
     <h2>Seals</h2>
     <button type="button" onclick={load} disabled={loading || !session}>{loading ? 'Reading…' : 'Refresh'}</button>
   </header>
-  <p class="note">Agents' final reports and their tool calls, as sealed on the Snowball ledger.</p>
+  <p class="note">Agents' final reports and their tool calls, as sealed on the Snowball ledger. Signed entries carry the sealing identity's perspective key.</p>
   {#if !session}
     <p role="status">Not connected yet.</p>
   {:else if error}
@@ -65,7 +71,7 @@
       {#if run.report}
         {@const r = run.report.seal}
         <h3><span class="status status-{r.status}">{r.status}</span> {r.task}</h3>
-        <p class="meta">{r.agent} · {when(run.report.timestamp)} · event {run.report.event_id} · {short(run.report.event_hash)} · {run.report.actor_id}</p>
+        <p class="meta">{r.agent} · {when(run.report.timestamp)} · event {run.report.event_id} · {short(run.report.event_hash)} · {run.report.actor_id} · <span class="sig sig-{run.report.signature.status}">{signed(run.report.signature)}</span></p>
         <p class="summary">{r.summary}</p>
         {#if r.commits.length}
           <p class="meta">Commits: {r.commits.join(', ')}</p>
@@ -81,7 +87,7 @@
           <ol class="calls">
             {#each run.tool_calls as call (call.event_id)}
               <li class:failed={!call.seal.ok}>
-                <p><strong>{call.seal.tool}</strong> {call.seal.ok ? 'ok' : 'failed'} · {when(call.timestamp)} · {short(call.event_hash)}</p>
+                <p><strong>{call.seal.tool}</strong> {call.seal.ok ? 'ok' : 'failed'} · {when(call.timestamp)} · {short(call.event_hash)} · <span class="sig sig-{call.signature.status}">{signed(call.signature)}</span></p>
                 <pre>{call.seal.input}</pre>
                 <pre>{call.seal.outcome}</pre>
               </li>
@@ -141,6 +147,13 @@
   .status-blocked {
     background: var(--pop-red, #e10600);
     color: var(--paper, #fff);
+  }
+  .sig-verified {
+    font-weight: 700;
+  }
+  .sig-invalid {
+    color: var(--pop-red, #e10600);
+    font-weight: 700;
   }
   .calls {
     padding-left: 1.2rem;
