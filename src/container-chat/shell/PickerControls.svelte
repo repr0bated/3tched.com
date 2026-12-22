@@ -154,7 +154,7 @@
 </script>
 
 <fieldset data-chat-picker>
-  <legend>Model and mode</legend>
+  <legend>Chatbot</legend>
   {#each props.controls as control (control.field)}
     {#if control.field === 'mode'}
       <fieldset data-picker-mode>

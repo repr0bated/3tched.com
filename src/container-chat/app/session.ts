@@ -580,7 +580,11 @@ export class Session {
     const context = get(this.current) ?? await this.readContext();
     const active = get(this.activity);
     if (active && active !== 'turn') throw new Error('Wait for the chat selection to finish.');
-    if (context !== get(this.current) || this.contextUnknown || this.unknownModels.has(context.mode)) {
+    // The provider/model are the chatbot's committed setting (written from
+    // Chatbot settings, read by the backend at dispatch). A turn needs only
+    // the admitted mode; it must not wait on the settings surface having
+    // confirmed a selection in this client session.
+    if (context !== get(this.current) || this.contextUnknown) {
       throw new Error('The current chat selection is not confirmed. Refresh before sending.');
     }
     return context.mode;

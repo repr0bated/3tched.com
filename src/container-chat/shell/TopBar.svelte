@@ -36,10 +36,10 @@
   <div class="bar">
     <div class="brand"><span class="badge display">Pop!</span><h1 class="display">{title}</h1></div>
     {#if children}
-      <div class="picker" role="group" aria-label="Model and mode picker" bind:this={picker} {onfocusout} {onkeydown}>
+      <div class="picker" role="group" aria-label="Chatbot settings" bind:this={picker} {onfocusout} {onkeydown}>
         <button type="button" bind:this={toggle} data-picker-toggle aria-expanded={open} aria-controls={drawerId}
           onclick={() => (open = !open)}>
-          Model and mode <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+          Chatbot <span aria-hidden="true">{open ? '▴' : '▾'}</span>
         </button>
         <div data-picker-drawer id={drawerId} hidden={!open}>
           {#if open}{@render children()}{/if}

@@ -64,7 +64,7 @@ it('keeps chat and the pinned picker mounted through a slow, refused catalog and
     render(ContainerChat, { openChat: true });
     const input = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.input(input, { target: { value: 'Keep this draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Model and mode' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chatbot' }));
     expect(await screen.findByRole('radio', { name: 'Personal' })).toBeChecked();
     expect(screen.queryByRole('region', { name: 'Candidate gallery' })).toBeNull();
 
@@ -137,7 +137,7 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
     render(ChatCanvas, { session, openChat: true });
     const input = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.input(input, { target: { value: 'Unsent draft' } });
-    const toggle = screen.getByRole('button', { name: 'Model and mode' });
+    const toggle = screen.getByRole('button', { name: 'Chatbot' });
     expect(discovery).toBe(0);
     fireEvent.click(toggle);
     expect(await screen.findByText(/Providers offline/)).toHaveTextContent(/reopen/i);
@@ -262,7 +262,7 @@ it('keeps the picker a collapsed dropdown that floats over the page and closes a
   document.body.append(outside);
   try {
     render(ChatCanvas, { session });
-    const toggle = await screen.findByRole('button', { name: 'Model and mode' });
+    const toggle = await screen.findByRole('button', { name: 'Chatbot' });
     const drawer = document.getElementById(toggle.getAttribute('aria-controls')!)!;
     // Collapsed by default: only the toggle shows, and the dropdown is out of the page flow.
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
