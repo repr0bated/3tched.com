@@ -3,7 +3,7 @@ import { derived, get, writable, readonly } from 'svelte/store';
 import { DesktopLink } from './desktop-link';
 import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface';
 import { parseSurface, type PickerSurface } from '../shell/picker';
-import { parseSeals, parseSealsSurface, type SealsPage } from '../shell/seals';
+import { parseSealComment, parseSeals, parseSealsSurface, type SealComment, type SealsPage } from '../shell/seals';
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
@@ -539,6 +539,13 @@ export class Session {
     const receipt = await this.call('snowball', 'list_seals', { limit: 50 }, signal);
     if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed seals receipt.');
     return parseSeals(inner(receipt));
+  }
+
+  /** Add a non-authoritative comment to one sealed entry. */
+  async commentSeal(eventHash: string, text: string, signal?: AbortSignal): Promise<SealComment> {
+    const receipt = await this.call('snowball', 'comment_seal', { event_hash: eventHash, text }, signal);
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'The comment was not saved.');
+    return parseSealComment(inner(receipt));
   }
 
   readContext(): Promise<Context> {

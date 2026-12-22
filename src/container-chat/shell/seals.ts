@@ -55,6 +55,17 @@ const signature = z.discriminatedUnion('status', [
 
 export type SealSignature = z.infer<typeof signature>;
 
+// A comment is linked to a seal but is never part of the sealed record.
+const comment = z.object({
+  comment_id: z.string(),
+  author: z.string(),
+  created_at: z.string(),
+  text: z.string(),
+  authoritative: z.literal(false)
+});
+
+export type SealComment = z.infer<typeof comment>;
+
 const entry = <T extends z.ZodTypeAny>(seal: T) => z.object({
   event_id: z.union([z.number(), z.string()]).transform(String),
   event_hash: z.string(),
@@ -63,6 +74,7 @@ const entry = <T extends z.ZodTypeAny>(seal: T) => z.object({
   actor_id: z.string(),
   operation_id: z.string(),
   signature,
+  comments: z.array(comment).default([]),
   seal
 });
 
@@ -76,6 +88,13 @@ const output = z.object({ runs: z.array(run), has_more: z.boolean() });
 
 export type SealedRun = z.infer<typeof run>;
 export type SealsPage = z.infer<typeof output>;
+
+/** The `snowball.comment_seal` result. */
+export function parseSealComment(value: unknown): SealComment {
+  const parsed = comment.safeParse(value);
+  if (!parsed.success) throw new Error('The ledger returned a comment in an unexpected shape.');
+  return parsed.data;
+}
 
 /** The `snowball.list_seals` result, or an error naming what was wrong with it. */
 export function parseSeals(value: unknown): SealsPage {
