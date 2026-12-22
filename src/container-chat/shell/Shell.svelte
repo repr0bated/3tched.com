@@ -32,7 +32,7 @@
     <div class="toolbar">
       <span class="brand display">Subsidiary</span>
       <button type="button" onclick={() => toggle('nav')} aria-pressed={layout.nav}>Menu</button>
-      <button type="button" onclick={() => toggle('picker')} aria-pressed={layout.picker}>Chatbot settings</button>
+      <button type="button" onclick={() => toggle('picker')} aria-pressed={layout.picker}>Settings</button>
       <button type="button" onclick={() => toggle('chat')} aria-pressed={layout.chat}>Chat</button>
       <button type="button" onclick={() => (tab = 'canvas')} aria-pressed={tab === 'canvas'}>Canvas</button>
       <button type="button" onclick={() => (tab = 'stand')} aria-pressed={tab === 'stand'}>On the stand</button>

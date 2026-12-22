@@ -64,7 +64,7 @@ it('keeps chat and the pinned picker mounted through a slow, refused catalog and
     render(ContainerChat, { openChat: true });
     const input = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.input(input, { target: { value: 'Keep this draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Chatbot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(await screen.findByRole('radio', { name: 'Personal' })).toBeChecked();
     expect(screen.queryByRole('region', { name: 'Candidate gallery' })).toBeNull();
 
@@ -137,7 +137,7 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
     render(ChatCanvas, { session, openChat: true });
     const input = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.input(input, { target: { value: 'Unsent draft' } });
-    const toggle = screen.getByRole('button', { name: 'Chatbot' });
+    const toggle = screen.getByRole('button', { name: 'Settings' });
     expect(discovery).toBe(0);
     fireEvent.click(toggle);
     expect(await screen.findByText(/Providers offline/)).toHaveTextContent(/reopen/i);
@@ -209,7 +209,8 @@ it('keeps the active project context while options load and only presents the gr
   });
   const feed = session.run();
   try {
-    render(ModelModePicker, { session });
+    render(ChatCanvas, { session, openChat: true });
+    // Mode lives with the chat; Settings holds provider/model only.
     const project = await screen.findByRole('radio', { name: 'Project' });
     const personal = screen.getByRole('radio', { name: 'Personal' });
     expect(screen.queryByRole('radio', { name: 'Control plane' })).toBeNull();
@@ -229,8 +230,11 @@ it('keeps the active project context while options load and only presents the gr
     expect(screen.getByRole('radio', { name: 'Developer' })).toBeEnabled();
     expect(screen.queryByRole('radio', { name: 'Control plane' })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Not admitted' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.queryByRole('button', { name: 'Set model' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
   } finally {
     cleanup();
     end.resolve();
@@ -238,7 +242,7 @@ it('keeps the active project context while options load and only presents the gr
   }
 });
 
-it('keeps the picker a collapsed dropdown that floats over the page and closes after a confirmed pick', async () => {
+it('keeps settings a collapsed dropdown that floats over the page, and mode picks in the chat leave it alone', async () => {
   const end = Promise.withResolvers<void>();
   const selected: unknown[] = [];
   const session = new Session({
@@ -261,38 +265,38 @@ it('keeps the picker a collapsed dropdown that floats over the page and closes a
   const outside = document.createElement('button');
   document.body.append(outside);
   try {
-    render(ChatCanvas, { session });
-    const toggle = await screen.findByRole('button', { name: 'Chatbot' });
+    render(ChatCanvas, { session, openChat: true });
+    const toggle = await screen.findByRole('button', { name: 'Settings' });
     const drawer = document.getElementById(toggle.getAttribute('aria-controls')!)!;
     // Collapsed by default: only the toggle shows, and the dropdown is out of the page flow.
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(drawer).not.toBeVisible();
-    expect(screen.queryByRole('radio')).toBeNull();
     expect(getComputedStyle(drawer).position).toBe('absolute');
 
     fireEvent.click(toggle);
-    const personal = await screen.findByRole('radio', { name: 'Personal' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await act(() => fireEvent.keyDown(personal, { key: 'Escape' }));
+    await act(() => fireEvent.keyDown(toggle, { key: 'Escape' }));
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).toHaveFocus();
 
     fireEvent.click(toggle);
-    await screen.findByRole('radio', { name: 'Personal' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await act(() => fireEvent.pointerDown(outside));
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
     fireEvent.click(toggle);
-    await screen.findByRole('radio', { name: 'Personal' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await act(() => fireEvent.focusOut(toggle, { relatedTarget: outside }));
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
+    // Mode is picked in the chat, not in Settings: switching it applies the
+    // context and does not collapse the settings dropdown.
     fireEvent.click(toggle);
     const ledger = await screen.findByRole('radio', { name: 'Accountability' });
     await waitFor(() => expect(ledger).toBeEnabled());
     fireEvent.click(ledger);
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
-    expect(selected).toEqual([{ mode: 'accountability' }]);
+    await waitFor(() => expect(selected).toEqual([{ mode: 'accountability' }]));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(session.turnMode()).resolves.toBe('accountability');
   } finally {
     cleanup();

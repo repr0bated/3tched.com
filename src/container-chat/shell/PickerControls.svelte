@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { BaseComponentProps } from '@json-render/svelte';
-  import { CHAT_MODES, type ChatMode } from '../../chat/chat-mode';
   import { choiceInOptions, parsePickerModels, parsePickerOptions, type PickerChoice, type PickerModels, type PickerOptions } from '../../chat/native-routing';
   import { isRefused } from '../app/session';
   import { getPickerDone, getPickerSession, type PickerProps } from './picker';
@@ -18,7 +17,6 @@
   const context = $derived(contextReady ? session.context : undefined);
   const writing = $derived($active === 'context' || $active === 'model');
   const current = $derived($context?.mode);
-  const radios: Partial<Record<ChatMode, HTMLInputElement>> = {};
   let options = $state.raw<PickerOptions>();
   let listing = $state.raw<PickerModels>();
   const catalogs = new Map<string, PickerModels>();
@@ -27,15 +25,8 @@
   let model = $state('');
   let committed = $state.raw<PickerChoice>();
   let contextError = $state('');
-  let contextNote = $state('');
   let note = $state('Loading provider options…');
   let modelNote = $state('');
-  // Only the identity knows whether control_plane is Developer, Admin or Control plane.
-  const modes = $derived(CHAT_MODES
-    .filter(entry => $context?.allowed.includes(entry.id))
-    .map(entry => options?.modes.find(native => native.id === entry.id && native.label.trim())
-      ?? (entry.id === 'control_plane' ? undefined : entry))
-    .filter(entry => entry !== undefined));
   const models = $derived(listing?.models.map(key => ({ key, label: key })) ?? []);
   // Any admitted mode can change its own model. Without the select grant the
   // model controls are not shown at all.
@@ -114,26 +105,6 @@
     }
   }
 
-  async function pickMode(mode: ChatMode) {
-    const here = $context;
-    if ($active || !here?.allowed.includes(mode)) return;
-    contextNote = 'Selecting chat mode…';
-    try {
-      await session.selectContext(mode, mode === 'project' ? here.project : undefined);
-      if (!disposed) {
-        contextNote = '';
-        done();
-      }
-    } catch (error) {
-      if (disposed) return;
-      contextNote = `Mode selection not confirmed: ${(error as Error).message}`;
-      if (!session.hasConfirmedContext) {
-        contextReady = false;
-        contextError = contextNote + refreshHint;
-      }
-    }
-  }
-
   async function commit() {
     const here = $context;
     if (!canApply || !here || !options) return;
@@ -154,22 +125,10 @@
 </script>
 
 <fieldset data-chat-picker>
-  <legend>Chatbot</legend>
+  <legend>Settings</legend>
+  {#if contextError}<span role="status">{contextError}</span>{/if}
   {#each props.controls as control (control.field)}
-    {#if control.field === 'mode'}
-      <fieldset data-picker-mode>
-        <legend>{control.label}</legend>
-        {#each modes as entry (entry.id)}
-          <label><input type="radio" name="chat-mode" checked={current === entry.id} bind:this={radios[entry.id]}
-            disabled={!!$active || (entry.id === 'project' && !$context?.project)}
-            onchange={() => {
-              if (current) radios[current]!.checked = true;
-              void pickMode(entry.id);
-            }} />{entry.label}</label>
-        {/each}
-        <span role="status">{$context ? contextNote : contextError || 'Reading current chat mode…'}</span>
-      </fieldset>
-    {:else if options && selectable && control.field === 'provider'}
+    {#if options && selectable && control.field === 'provider'}
       <PickerCombo label={control.label} description={control.description} options={options.providers} value={provider}
         disabled={writing || !current || !options.providers.length} choose={key => void chooseProvider(key)} />
       {#if options.help}<small>{options.help}</small>{/if}

@@ -11,6 +11,7 @@
   import { DEFAULT_TURN_OPTIONS, doorChatTransport, type ChatTurnOptions } from '../../chat/door-chat-http';
   import type { ChatMode } from '../../chat/chat-mode';
   import type { Session } from './session';
+  import ChatModeControl from '../shell/ChatModeControl.svelte';
   import { stateFrame, statusLabel, turnMeta, turnStatus } from './render-stream';
 
   let { session, onview, oncomplete }: {
@@ -190,6 +191,7 @@
       </JsonUIProvider>
     </fieldset>
   {/if}
+  <ChatModeControl {session} />
   {#if controlRegistry}
     <fieldset disabled={busy || clearing} class="attachment controls" aria-label="Turn settings">
       <JsonUIProvider store={controls}>
