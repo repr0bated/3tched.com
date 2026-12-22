@@ -54,7 +54,10 @@
   import { toStateTree } from '../state/reducer';
   import type { Spec } from '@json-render/svelte';
   let { session = null, openChat = false }: { session?: Session | null; openChat?: boolean } = $props();
-  let spec = $state<Spec | null>(null);
+  // Specs are replaced wholesale, never mutated: keep them out of deep
+  // reactive proxies so a streamed rebuild does not pay proxy traversal
+  // over the whole element tree on every chunk.
+  let spec = $state.raw<Spec | null>(null);
   // A gallery preview has no originating turn. A mode change must never
   // restyle a generator response as an ordinary chat response or vice versa.
   let viewMode = $state<ChatMode>();
@@ -73,12 +76,25 @@
   const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
   let toolsOpen = $state(false);
   let workspace: HTMLDivElement;
+  // A streaming turn rebuilds its spec per chunk. Apply the latest spec
+  // at most once per animation frame; intermediate patches are superseded
+  // before they can trigger layout.
+  let pendingTurn: { next: Spec; mode: ChatMode } | undefined;
+  let turnFrame = 0;
   function showTurn(next: Spec, mode: ChatMode) {
-    viewMode = mode;
-    spec = next;
-    showSeals = false;
-    toolsOpen = true;
-    workspace.scrollTop = 0;
+    pendingTurn = { next, mode };
+    if (turnFrame) return;
+    turnFrame = requestAnimationFrame(() => {
+      turnFrame = 0;
+      const turn = pendingTurn;
+      pendingTurn = undefined;
+      if (!turn) return;
+      viewMode = turn.mode;
+      spec = turn.next;
+      showSeals = false;
+      toolsOpen = true;
+      workspace.scrollTop = 0;
+    });
   }
   setProvisioning(() => $provisioning!);
   setDesktopSession(() => session ?? null);

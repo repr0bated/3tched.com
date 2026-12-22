@@ -10,7 +10,7 @@
   import type { Spec } from '@json-render/svelte';
 
   let { initial = fallbackLayout, session = null }: { initial?: ShellLayout; session?: Session | null } = $props();
-  let spec = $state<Spec | null>(null);
+  let spec = $state.raw<Spec | null>(null);
   let tab = $state<'canvas' | 'stand'>('canvas');
   let incoming = $state<{ id: number; text: string } | null>(null);
   // The default is read once; later changes are the user's (requirement 3.5).
