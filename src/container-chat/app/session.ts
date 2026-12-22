@@ -282,6 +282,7 @@ export class Session {
         for await (const frame of this.subscribeFeed(['browser_desktop'], signal)) {
           if (signal.aborted) return;
           if (frame.kind === 'heartbeat' || frame.plugin_id !== 'browser_desktop') continue;
+          retries = 0;
           if (frame.tombstone) {
             this.desktopBox.set(undefined);
             continue;
@@ -292,7 +293,13 @@ export class Session {
             this.desktopUnavailableBox.set(false);
           }
         }
-        break;
+        // A clean stream end (door restart, generation rotation) is a
+        // transient disconnect, not a verdict: reconnect with backoff and
+        // keep the last committed state visible meanwhile.
+        if (signal.aborted) return;
+        if (retries >= MAX_RECONNECTS) break;
+        retries += 1;
+        await waitForReconnect(retries, signal);
       } catch (error) {
         if (signal.aborted) return;
         if (!isRetryable(error) || retries >= MAX_RECONNECTS) break;
@@ -301,7 +308,8 @@ export class Session {
       }
     }
     if (!signal.aborted) {
-      this.desktopBox.set(undefined);
+      // Retain any committed state so Settings renders it (stale) with the
+      // unavailable alert instead of hanging on a waiting message.
       this.desktopUnavailableBox.set(true);
     }
   }
