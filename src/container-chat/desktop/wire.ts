@@ -5,12 +5,20 @@ const HEADER = 12;
 const SIDE = 128;
 const MAX_SIDE = 3840;
 const MAX_SEQUENCE = 0xffff_ffff;
+const utf8Decode = new TextDecoder("utf-8", { fatal: true });
+const utf8Encode = new TextEncoder();
 const states = ["starting", "ready", "viewOnly", "interrupted", "denied", "unavailable",
   "busy", "inUse", "off", "outcomeUnknown", "disconnected"] as const;
 const wheels = ["up", "down", "left", "right"] as const;
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 type CursorMode = "embedded" | "separate";
+
+export type DesktopJsonPatch = {
+  op: "add" | "replace" | "remove";
+  path: string;
+  value?: unknown;
+};
 
 export type DisplayRecord = { epoch: number; sequence: number } & (
   | { type: "state"; state: typeof states[number] }
@@ -20,6 +28,7 @@ export type DisplayRecord = { epoch: number; sequence: number } & (
   | ({ type: "cursor"; hotX: number; hotY: number; rgba: Uint8Array } & Point & Size)
   | { type: "focus"; accepted: boolean; cancelled: boolean; focus: number }
   | { type: "ping"; challenge: number; acknowledged: number }
+  | { type: "patch"; patches: DesktopJsonPatch[] }
 );
 
 export type InputEvent =
@@ -36,7 +45,8 @@ export type TabRecord =
   | { type: "release"; focus: number }
   | { type: "input"; focus: number; frame: number; events: readonly InputEvent[] }
   | { type: "pong"; challenge: number }
-  | { type: "disconnect" };
+  | { type: "disconnect" }
+  | { type: "action"; action: string; params: Record<string, unknown> };
 
 export class WireError extends Error {
   constructor() {
@@ -273,6 +283,25 @@ export class DesktopWire {
         record = { type: "ping", epoch, sequence, challenge, acknowledged };
         break;
       }
+      case 8: {
+        check(this.#phase === "ready" && size > 0);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(utf8Decode.decode(bytes.subarray(12)));
+        } catch {
+          throw new WireError();
+        }
+        const raw = Array.isArray(parsed) ? parsed : [parsed];
+        const patches: DesktopJsonPatch[] = [];
+        for (const item of raw) {
+          check(item !== null && typeof item === "object");
+          const p = item as Record<string, unknown>;
+          check((p.op === "add" || p.op === "replace" || p.op === "remove") && typeof p.path === "string" && p.path.startsWith("/"));
+          patches.push(p.op === "remove" ? { op: "remove", path: p.path } : { op: p.op, path: p.path, value: p.value });
+        }
+        record = { type: "patch", epoch, sequence, patches };
+        break;
+      }
       default: throw new WireError();
     }
     this.#received = sequence;
@@ -310,6 +339,7 @@ export class DesktopWire {
       epoch >= 0 && epoch <= this.#epoch && (connectionWide || epoch === this.#epoch));
     const sequence = this.#sent + 1;
     let kind: number, size: number;
+    let actionBytes: Uint8Array | undefined;
     let held = this.#held;
     switch (command.type) {
       case "credit":
@@ -337,6 +367,11 @@ export class DesktopWire {
         kind = 0x107; size = 4; break;
       case "disconnect":
         kind = 0x108; size = 0; break;
+      case "action":
+        check(this.#phase === "ready" && typeof command.action === "string" && command.action.length > 0);
+        actionBytes = utf8Encode.encode(JSON.stringify({ action: command.action, params: command.params ?? {} }));
+        check(actionBytes.byteLength > 0);
+        kind = 0x109; size = actionBytes.byteLength; break;
       default: throw new WireError();
     }
     check(HEADER + size <= 4096);
@@ -409,6 +444,9 @@ export class DesktopWire {
       case "disconnect":
         this.#invalidate();
         this.#phase = "closed";
+        break;
+      case "action":
+        bytes.set(actionBytes!, 12);
     }
     this.#sent = sequence;
     return bytes;

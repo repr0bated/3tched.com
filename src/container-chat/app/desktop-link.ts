@@ -1,4 +1,6 @@
+import type { Spec } from '@json-render/core';
 import { DESKTOP_PROTOCOL, DesktopWire, type DisplayRecord } from '../desktop/wire';
+import { applyDesktopPatches } from '../desktop/xfce-catalog';
 
 const stateLabel: Record<string, string> = {
   starting: 'Starting the desktop',
@@ -36,6 +38,8 @@ export class DesktopLink {
   #present: { frame: number; epoch: number } | undefined;
   #canvas: HTMLCanvasElement | undefined;
   #notify: ((note: string) => void) | undefined;
+  #spec: Spec | null = null;
+  #onSpec: ((spec: Spec | null) => void) | undefined;
   #cursor: ImageBitmap | null = null;
   #cursorAt = { x: 0, y: 0, hotX: 0, hotY: 0 };
   #failed = false;
@@ -55,6 +59,8 @@ export class DesktopLink {
       this.#notify?.(this.#note);
     };
     this.#socket.onclose = () => {
+      this.#spec = null;
+      this.#onSpec?.(null);
       if (!this.#failed) {
         this.#note = 'Desktop disconnected';
         this.#notify?.(this.#note);
@@ -81,6 +87,28 @@ export class DesktopLink {
       if (this.#canvas === canvas) this.#canvas = undefined;
       if (this.#notify === notify) this.#notify = undefined;
     };
+  }
+
+  /** Attach a @json-render/svelte SpecStream consumer. Detach on rerender; the socket stays open. */
+  attachSpec(onSpec: (spec: Spec | null) => void, notify: (note: string) => void): () => void {
+    this.#onSpec = onSpec;
+    this.#notify = notify;
+    notify(this.#note);
+    onSpec(this.#spec);
+    return () => {
+      if (this.#onSpec === onSpec) this.#onSpec = undefined;
+      if (this.#notify === notify) this.#notify = undefined;
+    };
+  }
+
+  /** Dispatch a structured xfceCatalog action over 3tched.desktop.v1. */
+  sendAction(action: string, params: Record<string, unknown> = {}): void {
+    if (this.#failed || this.#socket.readyState !== WebSocket.OPEN) return;
+    try {
+      this.#socket.send(this.#wire.encode(0, { type: 'action', action, params }));
+    } catch {
+      /* Ignore if wire is not yet ready or already closed. */
+    }
   }
 
   /** Explicit Disconnect. A chatbot rerender must not call this. */
@@ -158,6 +186,15 @@ export class DesktopLink {
     if (record.type === 'state') {
       this.#note = stateLabel[record.state] ?? record.state;
       this.#notify?.(this.#note);
+      if (record.state !== 'starting' && record.state !== 'ready' && record.state !== 'viewOnly') {
+        this.#spec = null;
+        this.#onSpec?.(null);
+      }
+      return;
+    }
+    if (record.type === 'patch') {
+      this.#spec = applyDesktopPatches(this.#spec, record.patches);
+      this.#onSpec?.(this.#spec);
       return;
     }
     if (record.type === 'begin') {
