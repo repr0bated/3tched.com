@@ -7,6 +7,7 @@
   import DesktopFrame from './DesktopFrame.svelte';
   import DesktopSettings from './DesktopSettings.svelte';
   import SealsPanel from './SealsPanel.svelte';
+  import LiveLogPanel from './LiveLogPanel.svelte';
   import ConfirmationShell from './ConfirmationShell.svelte';
   import ServiceAdmin from './ServiceAdmin.svelte';
   import { provisioningProps, setProvisioning } from '../app/provisioning';
@@ -34,6 +35,10 @@
       props: z.strictObject({}),
       description: "Agents' sealed reports with their tool calls, read from the Snowball ledger."
     },
+    LiveLogPanel: {
+      props: z.strictObject({}),
+      description: 'Live log of the Snowball ledger: every entry, agents\' handoffs as they work, and host procfs readings.'
+    },
     ConfirmationShell: {
       props: z.strictObject({}),
       description: 'Show the caller\'s own pending disruptive actions and send an explicit accept or decline.'
@@ -43,7 +48,7 @@
       description: 'List the backend services the caller may manage and send only the permitted actions.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, ConfirmationShell, ServiceAdmin } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, ConfirmationShell, ServiceAdmin } });
 </script>
 
 <script lang="ts">
@@ -82,6 +87,8 @@
   const desktopMember = $derived(session?.desktopSurface);
   const sealsSurface = $derived(session?.sealsSurface);
   let showSeals = $state(false);
+  const livelogSurface = $derived(session?.livelogSurface);
+  let showLivelog = $state(false);
   let ownedLink = $state<DesktopLink | null>(null);
   const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
   let toolsOpen = $state(false);
@@ -102,6 +109,7 @@
       viewMode = turn.mode;
       spec = turn.next;
       showSeals = false;
+      showLivelog = false;
       toolsOpen = true;
       workspace.scrollTop = 0;
     });
@@ -215,7 +223,7 @@
         </button>
       {/if}
     <div bind:this={workspace} class="column" id="workspace-tools" hidden={showingDesktop && !toolsOpen}>
-      {#if views.canvas && components && !showSeals}
+      {#if views.canvas && components && !showSeals && !showLivelog}
         <Canvas spec={views.canvas} {components} {feeds} {forma} />
       {/if}
       {#if $provisioning}
@@ -239,16 +247,27 @@
           } }} />
         </JsonUIProvider>
       {/if}
-      {#if $sealsSurface}
+      {#if $sealsSurface || $livelogSurface}
         <nav class="gallery-switch" aria-label="View">
-          <button type="button" aria-pressed={!showSeals} onclick={() => (showSeals = false)}>Gallery</button>
-          <button type="button" aria-pressed={showSeals} onclick={() => (showSeals = true)}>Seals</button>
+          <button type="button" aria-pressed={!showSeals && !showLivelog} onclick={() => { showSeals = false; showLivelog = false; }}>Gallery</button>
+          {#if $sealsSurface}
+            <button type="button" aria-pressed={showSeals} onclick={() => { showSeals = true; showLivelog = false; }}>Seals</button>
+          {/if}
+          {#if $livelogSurface}
+            <button type="button" aria-pressed={showLivelog} onclick={() => { showLivelog = true; showSeals = false; }}>Live log</button>
+          {/if}
         </nav>
       {/if}
       {#if $sealsSurface && showSeals}
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'seals', elements: {
             seals: { type: 'SealsPanel', props: {} }
+          } }} />
+        </JsonUIProvider>
+      {:else if $livelogSurface && showLivelog}
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'livelog', elements: {
+            livelog: { type: 'LiveLogPanel', props: {} }
           } }} />
         </JsonUIProvider>
       {:else if galleryApi}

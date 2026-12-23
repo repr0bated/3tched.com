@@ -4,6 +4,7 @@ import { DesktopLink } from './desktop-link';
 import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface';
 import { parseSurface, type PickerSurface } from '../shell/picker';
 import { parseSealComment, parseSeals, parseSealsSurface, type SealComment, type SealsPage } from '../shell/seals';
+import { parseLivelog, parseLivelogSurface, type LivelogPage } from '../shell/livelog';
 import { permittedServices, type AdminService, type ServiceAction } from '../shell/services';
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
@@ -165,6 +166,7 @@ export class Session {
     this.surface.set(value);
     this.desktopSurfaceBox.set(null);
     this.sealsSurfaceBox.set(false);
+    this.livelogSurfaceBox.set(false);
   }
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
@@ -182,6 +184,8 @@ export class Session {
   private sealsSurfaceBox = writable(false);
   /** True once the pinned threetched blob declares the seals surface. */
   readonly sealsSurface = readonly(this.sealsSurfaceBox);
+  private livelogSurfaceBox = writable(false);
+  readonly livelogSurface = readonly(this.livelogSurfaceBox);
   private desktopLinkBox = writable<DesktopLink | null>(null);
   /** The Open action's socket. Rerendering the chatbot does not clear it. */
   readonly desktopLink = readonly(this.desktopLinkBox);
@@ -536,6 +540,7 @@ export class Session {
             if (f.schema_hash && f.catalog_hash) {
               this.desktopSurfaceBox.set(parseDesktopMember(f.value));
               this.sealsSurfaceBox.set(parseSealsSurface(f.value));
+              this.livelogSurfaceBox.set(parseLivelogSurface(f.value));
             }
           } else if (f.kind === 'heartbeat' && !received) {
             clearTimeout(deadline);
@@ -641,6 +646,16 @@ export class Session {
     const receipt = await this.call('snowball', 'list_seals', { limit: 50 }, signal);
     if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed seals receipt.');
     return parseSeals(inner(receipt));
+  }
+
+  /** One live log read: ledger entries after an event id (long-polls up to wait_seconds), and
+   *  optionally the runs' handoffs and a host procfs reading. */
+  async followLivelog(input: {
+    after_event_id?: number; limit?: number; wait_seconds?: number; handoffs?: boolean; procfs?: boolean;
+  }, signal?: AbortSignal): Promise<LivelogPage> {
+    const receipt = await this.call('livelog', 'follow', input, signal);
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed live log receipt.');
+    return parseLivelog(inner(receipt));
   }
 
   /** Add a non-authoritative comment to one sealed entry. */
