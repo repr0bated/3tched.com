@@ -6,6 +6,7 @@ import { parseSurface, type PickerSurface } from '../shell/picker';
 import { parseSealComment, parseSeals, parseSealsSurface, type SealComment, type SealsPage } from '../shell/seals';
 import { parseLivelog, parseLivelogSurface, type LivelogPage } from '../shell/livelog';
 import { permittedServices, type AdminService, type ServiceAction } from '../shell/services';
+import { disableChange, parseAccess, type NativeAccess } from '../shell/nativeAccess';
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
@@ -635,6 +636,25 @@ export class Session {
     const args = action === 'shutdown' ? { name, force: false } : action === 'run' ? { name, args: [] } : { name };
     try {
       return await this.call('service', action, args, signal);
+    } catch (reason) {
+      if (reason instanceof ReceiptError) return reason.receipt;
+      throw reason;
+    }
+  }
+
+  /** Native app access: the owner's live local consent intersected with current grants. */
+  async desktopAccess(signal?: AbortSignal): Promise<NativeAccess> {
+    const receipt = await this.call('identity_sled', 'get_own_desktop_access', {}, signal);
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed access receipt.');
+    return parseAccess(inner(receipt));
+  }
+
+  /** The owner's backend turn-off. Turning access on again happens only at the desktop. */
+  async disableNativeAccess(access: NativeAccess, signal?: AbortSignal): Promise<Receipt> {
+    const change = disableChange(access);
+    if (!change) throw new Error('There is no connector to turn off.');
+    try {
+      return await this.call('identity_sled', 'change_own_desktop_resources', change, signal);
     } catch (reason) {
       if (reason instanceof ReceiptError) return reason.receipt;
       throw reason;

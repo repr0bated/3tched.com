@@ -10,6 +10,7 @@
   import LiveLogPanel from './LiveLogPanel.svelte';
   import ConfirmationShell from './ConfirmationShell.svelte';
   import ServiceAdmin from './ServiceAdmin.svelte';
+  import NativeAccess from './NativeAccess.svelte';
   import { provisioningProps, setProvisioning } from '../app/provisioning';
   import { setDesktopSession } from '../app/session';
 
@@ -46,9 +47,13 @@
     ServiceAdmin: {
       props: z.strictObject({}),
       description: 'List the backend services the caller may manage and send only the permitted actions.'
+    },
+    NativeAccess: {
+      props: z.strictObject({}),
+      description: 'Show native app access (local consent intersected with grants) and turn it off. Never turns it on.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, ConfirmationShell, ServiceAdmin } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, ConfirmationShell, ServiceAdmin, NativeAccess } });
 </script>
 
 <script lang="ts">
@@ -244,6 +249,11 @@
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'service-admin', elements: {
             'service-admin': { type: 'ServiceAdmin', props: {} }
+          } }} />
+        </JsonUIProvider>
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'native-access', elements: {
+            'native-access': { type: 'NativeAccess', props: {} }
           } }} />
         </JsonUIProvider>
       {/if}
