@@ -98,7 +98,7 @@ export function createDoor(opts: DoorOptions) {
   };
 
   /** Subscribe first, then hydration and live frames, mapped for the reducer. Never polls. */
-  async function* subscribe(pluginIds: string[] = [], signal?: AbortSignal): AsyncGenerator<Frame> {
+  async function* subscribe(pluginIds: string[] = [], signal?: AbortSignal, tags: string[] = []): AsyncGenerator<Frame> {
     const controller = new AbortController();
     const options = {
       abort: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
@@ -106,7 +106,7 @@ export function createDoor(opts: DoorOptions) {
     };
     try {
       const call = state.subscribe(
-        { pluginIds, pathPatterns: [], tags: [], includeInitialState: true, includeSchema: true },
+        { pluginIds, pathPatterns: [], tags, includeInitialState: true, includeSchema: true },
         options
       );
       for await (const c of call.responses) yield toFrame(c);

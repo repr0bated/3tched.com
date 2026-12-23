@@ -10,6 +10,10 @@ import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
 import { createContext } from 'svelte';
 import { provisioningFor } from './provisioning';
+import {
+  CONFIRMATIONS_PLUGIN, CONFIRMATIONS_TAG, DECIDE_METHOD, decisionArguments, parseConfirmations,
+  type Decision, type Proposal
+} from '../shell/confirmations';
 
 export const [getDesktopSession, setDesktopSession] = createContext<() => Session | null>();
 
@@ -39,7 +43,7 @@ export function parseDesktopView(value: unknown): DesktopView | undefined {
  *   change resets it and hydrates again.
  */
 
-export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIterable<Frame>;
+export type Subscribe = (pluginIds: string[], signal?: AbortSignal, tags?: string[]) => AsyncIterable<Frame>;
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'live' | 'stopped' | 'error';
 
@@ -180,6 +184,11 @@ export class Session {
   private desktopLinkBox = writable<DesktopLink | null>(null);
   /** The Open action's socket. Rerendering the chatbot does not clear it. */
   readonly desktopLink = readonly(this.desktopLinkBox);
+  private confirmationsBox = writable<Proposal[]>([]);
+  /** The caller's own open proposals. Only the private, mounted confirmations subscription writes this. */
+  readonly confirmations = readonly(this.confirmationsBox);
+  private confirmationsUnavailableBox = writable(false);
+  readonly confirmationsUnavailable = readonly(this.confirmationsUnavailableBox);
   private activeCalls = 0;
   private callWaiters: Array<() => void> = [];
 
@@ -201,6 +210,73 @@ export class Session {
   onFeeds(fn: (s: FeedState) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /**
+   * Follow the private confirmations subscription on this browser connection. A
+   * proposal shown here is exactly what this connection may decide; a dropped or
+   * replaced stream ends that right and nothing is ever accepted automatically.
+   */
+  watchConfirmations(): () => void {
+    const controller = new AbortController();
+    this.confirmationsUnavailableBox.set(false);
+    void this.followConfirmations(controller.signal);
+    return () => {
+      controller.abort();
+      this.confirmationsBox.set([]);
+    };
+  }
+
+  private async followConfirmations(signal: AbortSignal) {
+    let retries = 0;
+    while (!signal.aborted) {
+      // A new stream is a new delivery; never decide on the previous one.
+      this.confirmationsBox.set([]);
+      try {
+        for await (const frame of this.subscribeFeed([CONFIRMATIONS_PLUGIN], signal, [CONFIRMATIONS_TAG])) {
+          if (signal.aborted) return;
+          if (frame.kind === 'heartbeat' || frame.plugin_id !== CONFIRMATIONS_PLUGIN || frame.schema) continue;
+          retries = 0;
+          const open = frame.tombstone ? [] : parseConfirmations(frame.value, Date.now() / 1000);
+          if (open) {
+            this.confirmationsBox.set(open);
+            this.confirmationsUnavailableBox.set(false);
+          }
+        }
+        if (signal.aborted) return;
+        if (retries >= MAX_RECONNECTS) break;
+        retries += 1;
+        await waitForReconnect(retries, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        this.confirmationsBox.set([]);
+        if (!isRetryable(error) || retries >= MAX_RECONNECTS) break;
+        retries += 1;
+        await waitForReconnect(retries, signal);
+      }
+    }
+    if (!signal.aborted) {
+      this.confirmationsBox.set([]);
+      this.confirmationsUnavailableBox.set(true);
+    }
+  }
+
+  /**
+   * Send one human decision for a proposal this connection was shown. Only the
+   * reference and the choice are sent; the result is a disposition, not the effect.
+   */
+  async decide(proposal: Proposal, decision: Decision): Promise<'accepted' | 'declined'> {
+    if (!get(this.confirmationsBox).some(p => p.proposal_id === proposal.proposal_id && p.revision === proposal.revision)) {
+      throw new Error('This proposal is no longer shown; nothing was sent.');
+    }
+    // One gesture per shown revision, even before the stream updates.
+    this.confirmationsBox.update(open => open.filter(p => p.proposal_id !== proposal.proposal_id));
+    const receipt = await this.call(CONFIRMATIONS_PLUGIN, DECIDE_METHOD, decisionArguments(proposal, decision));
+    const { disposition } = inner(receipt);
+    if (disposition !== 'accepted' && disposition !== 'declined') {
+      throw new ReceiptError(receipt, 'The decision returned no disposition. Check the receipt before acting again.');
+    }
+    return disposition;
   }
 
   /** Subscribe to the mounted private desktop publication. Chat frames cannot update it. */

@@ -7,6 +7,7 @@
   import DesktopFrame from './DesktopFrame.svelte';
   import DesktopSettings from './DesktopSettings.svelte';
   import SealsPanel from './SealsPanel.svelte';
+  import ConfirmationShell from './ConfirmationShell.svelte';
   import { provisioningProps, setProvisioning } from '../app/provisioning';
   import { setDesktopSession } from '../app/session';
 
@@ -31,9 +32,13 @@
     SealsPanel: {
       props: z.strictObject({}),
       description: "Agents' sealed reports with their tool calls, read from the Snowball ledger."
+    },
+    ConfirmationShell: {
+      props: z.strictObject({}),
+      description: 'Show the caller\'s own pending disruptive actions and send an explicit accept or decline.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, ConfirmationShell } });
 </script>
 
 <script lang="ts">
@@ -260,6 +265,14 @@
       {/if}
     </div>
   </main>
+  {#if session}
+    <!-- Trusted shell, host catalog only: generated specs cannot reach it. -->
+    <JsonUIProvider>
+      <Renderer {registry} spec={{ root: 'confirmations', elements: {
+        confirmations: { type: 'ConfirmationShell', props: {} }
+      } }} />
+    </JsonUIProvider>
+  {/if}
   {#if chat}
     <ChatDock bind:size={chatSize} title="Chat" bottom="{navSpec ? navHeight : 0}px" top="{topHeight}px">
       {#if session}
