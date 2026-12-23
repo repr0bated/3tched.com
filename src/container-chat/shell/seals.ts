@@ -50,6 +50,11 @@ const toolCall = z.object({
 const signature = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unsigned') }),
   z.object({ status: z.literal('verified'), perspective_pubkey: z.string() }),
+  z.object({
+    status: z.literal('control_plane'),
+    perspective_pubkey: z.string(),
+    on_behalf_of: z.string()
+  }),
   z.object({ status: z.literal('invalid'), reason: z.string() })
 ]);
 

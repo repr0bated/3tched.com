@@ -61,9 +61,11 @@
   const signed = (signature: SealSignature) =>
     signature.status === 'verified'
       ? `signed ${short(signature.perspective_pubkey)}`
-      : signature.status === 'invalid'
-        ? `signature invalid: ${signature.reason}`
-        : 'unsigned';
+      : signature.status === 'control_plane'
+        ? `signed by Malkovich ${short(signature.perspective_pubkey)} (no WireGuard identity)`
+        : signature.status === 'invalid'
+          ? `signature invalid: ${signature.reason}`
+          : 'unsigned';
   const when = (stamp: string) => {
     const date = new Date(stamp);
     return Number.isNaN(date.getTime()) ? stamp : date.toLocaleString();
@@ -136,7 +138,7 @@
           <ol class="calls">
             {#each run.tool_calls as call (call.event_id)}
               <li class:failed={!call.seal.ok}>
-                <p><strong>{call.seal.tool}</strong> {call.seal.ok ? 'ok' : 'failed'} · {when(call.timestamp)} · {short(call.event_hash)} · <span class="sig sig-{call.signature.status}">{signed(call.signature)}</span></p>
+                <p><strong>{call.seal.tool}</strong> {call.seal.ok ? 'ok' : 'failed'} · {call.seal.agent} · {when(call.timestamp)} · {short(call.event_hash)} · <span class="sig sig-{call.signature.status}">{signed(call.signature)}</span></p>
                 <pre>{call.seal.input}</pre>
                 <pre>{call.seal.outcome}</pre>
                 {@render notes(call.event_hash, call.comments)}
@@ -198,7 +200,8 @@
     background: var(--pop-red, #e10600);
     color: var(--paper, #fff);
   }
-  .sig-verified {
+  .sig-verified,
+  .sig-control_plane {
     font-weight: 700;
   }
   .sig-invalid {
