@@ -4,6 +4,7 @@ import { DesktopLink } from './desktop-link';
 import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface';
 import { parseSurface, type PickerSurface } from '../shell/picker';
 import { parseSealComment, parseSeals, parseSealsSurface, type SealComment, type SealsPage } from '../shell/seals';
+import { permittedServices, type AdminService, type ServiceAction } from '../shell/services';
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
@@ -608,6 +609,31 @@ export class Session {
     const result = inner(receipt);
     if (generation !== this.generation) throw new Error('Chat picker changed.');
     return result;
+  }
+
+  /** The backend services this caller may manage, filtered by authority before anything is shown. */
+  async adminServices(signal?: AbortSignal): Promise<AdminService[]> {
+    let catalog: Receipt;
+    try {
+      catalog = await this.call('fuse', 'get_catalog', { plugin: 'service' }, signal);
+    } catch (reason) {
+      // No mounted service authority: there is nothing to offer, and nothing hidden is named.
+      if (reason instanceof ReceiptError && reason.receipt.outcome === 'refused') return [];
+      throw reason;
+    }
+    const resources = await this.call('identity_sled', 'get_own_desktop_resources', {}, signal);
+    return permittedServices(inner(catalog), inner(resources));
+  }
+
+  /** One service request through the shared admission path. The receipt is returned, never retried. */
+  async serviceAction(name: string, action: ServiceAction, signal?: AbortSignal): Promise<Receipt> {
+    const args = action === 'shutdown' ? { name, force: false } : action === 'run' ? { name, args: [] } : { name };
+    try {
+      return await this.call('service', action, args, signal);
+    } catch (reason) {
+      if (reason instanceof ReceiptError) return reason.receipt;
+      throw reason;
+    }
   }
 
   /** Agents' sealed reports and tool calls, newest run first, read from the ledger. */

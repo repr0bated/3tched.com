@@ -8,6 +8,7 @@
   import DesktopSettings from './DesktopSettings.svelte';
   import SealsPanel from './SealsPanel.svelte';
   import ConfirmationShell from './ConfirmationShell.svelte';
+  import ServiceAdmin from './ServiceAdmin.svelte';
   import { provisioningProps, setProvisioning } from '../app/provisioning';
   import { setDesktopSession } from '../app/session';
 
@@ -36,9 +37,13 @@
     ConfirmationShell: {
       props: z.strictObject({}),
       description: 'Show the caller\'s own pending disruptive actions and send an explicit accept or decline.'
+    },
+    ServiceAdmin: {
+      props: z.strictObject({}),
+      description: 'List the backend services the caller may manage and send only the permitted actions.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, ConfirmationShell } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, ConfirmationShell, ServiceAdmin } });
 </script>
 
 <script lang="ts">
@@ -226,6 +231,11 @@
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
             'desktop-settings': { type: 'DesktopSettings', props: {} }
+          } }} />
+        </JsonUIProvider>
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'service-admin', elements: {
+            'service-admin': { type: 'ServiceAdmin', props: {} }
           } }} />
         </JsonUIProvider>
       {/if}
