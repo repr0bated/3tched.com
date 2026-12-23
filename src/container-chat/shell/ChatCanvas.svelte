@@ -102,6 +102,7 @@
   let ownedLink = $state<DesktopLink | null>(null);
   const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
   let toolsOpen = $state(false);
+  let showProvisioning = $state(false);
   let workspace: HTMLDivElement;
   // A streaming turn rebuilds its spec per chunk. Apply the latest spec
   // at most once per animation frame; intermediate patches are superseded
@@ -227,16 +228,32 @@
             } }} />
           </JsonUIProvider>
         </div>
+      {:else if session}
+        <section class="desktop-landing" aria-label="Desktop workspace">
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
+              'desktop-settings': { type: 'DesktopSettings', props: {} }
+            } }} />
+          </JsonUIProvider>
+        </section>
+      {/if}
+      {#if session}
         <button class="tools" type="button" aria-expanded={toolsOpen} aria-controls="workspace-tools"
-          onclick={() => (toolsOpen = !toolsOpen)}>
-          {toolsOpen ? 'Hide tools' : 'Desktop & gallery'}
+          onclick={() => { toolsOpen = !toolsOpen; if (!toolsOpen) showProvisioning = false; }}>
+          {toolsOpen ? 'Hide tools' : 'Gallery & tools'}
         </button>
       {/if}
-    <div bind:this={workspace} class="column" id="workspace-tools" hidden={showingDesktop && !toolsOpen}>
+    <div bind:this={workspace} class="column" id="workspace-tools" hidden={!!session && !toolsOpen}>
       {#if views.canvas && components && !showSeals && !showLivelog}
         <Canvas spec={views.canvas} {components} {feeds} {forma} />
       {/if}
       {#if $provisioning}
+        <button type="button" aria-expanded={showProvisioning}
+          onclick={() => (showProvisioning = !showProvisioning)}>
+          {showProvisioning ? 'Hide workspace provisioning' : 'Review workspace provisioning'}
+        </button>
+      {/if}
+      {#if $provisioning && showProvisioning}
         {#key $provisioning}
           <JsonUIProvider>
             <Renderer {registry} spec={{ root: 'provision', elements: {
@@ -246,11 +263,13 @@
         {/key}
       {/if}
       {#if session}
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
-            'desktop-settings': { type: 'DesktopSettings', props: {} }
-          } }} />
-        </JsonUIProvider>
+        {#if showingDesktop}
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
+              'desktop-settings': { type: 'DesktopSettings', props: {} }
+            } }} />
+          </JsonUIProvider>
+        {/if}
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'service-admin', elements: {
             'service-admin': { type: 'ServiceAdmin', props: {} }
@@ -366,6 +385,13 @@
     background: var(--paper);
   }
   .attached .canvas { padding: 0; }
+  .desktop-landing {
+    max-width: 46rem;
+    margin: 1rem auto;
+    border: var(--outline);
+    padding: 1rem;
+    background: var(--paper);
+  }
   .desktop-frame {
     position: fixed;
     inset: var(--top-h) 0 var(--nav-h);
