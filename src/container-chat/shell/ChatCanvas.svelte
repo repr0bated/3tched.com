@@ -11,6 +11,7 @@
   import ConfirmationShell from './ConfirmationShell.svelte';
   import ServiceAdmin from './ServiceAdmin.svelte';
   import NativeAccess from './NativeAccess.svelte';
+  import NativePlayers from './NativePlayers.svelte';
   import { provisioningProps, setProvisioning } from '../app/provisioning';
   import { setDesktopSession } from '../app/session';
 
@@ -51,9 +52,13 @@
     NativeAccess: {
       props: z.strictObject({}),
       description: 'Show native app access (local consent intersected with grants) and turn it off. Never turns it on.'
+    },
+    NativePlayers: {
+      props: z.strictObject({}),
+      description: 'List the native media players the caller may see and send only their permitted, typed actions.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, ConfirmationShell, ServiceAdmin, NativeAccess } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, ConfirmationShell, ServiceAdmin, NativeAccess, NativePlayers } });
 </script>
 
 <script lang="ts">
@@ -254,6 +259,11 @@
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'native-access', elements: {
             'native-access': { type: 'NativeAccess', props: {} }
+          } }} />
+        </JsonUIProvider>
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'native-players', elements: {
+            'native-players': { type: 'NativePlayers', props: {} }
           } }} />
         </JsonUIProvider>
       {/if}

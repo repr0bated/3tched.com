@@ -7,6 +7,13 @@ import { parseSealComment, parseSeals, parseSealsSurface, type SealComment, type
 import { parseLivelog, parseLivelogSurface, type LivelogPage } from '../shell/livelog';
 import { permittedServices, type AdminService, type ServiceAction } from '../shell/services';
 import { disableChange, parseAccess, type NativeAccess } from '../shell/nativeAccess';
+import {
+  parseChoices, permittedPlayerMethods, playerCode,
+  type PlayerAction, type PlayerChoice, type PlayerCode, type PlayerTarget
+} from '../shell/players';
+
+export type PlayerListing = { choices: PlayerChoice[] } | { code: PlayerCode };
+export type PlayerOutcome = { result: unknown } | { code: PlayerCode };
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
 import type { SealedComponent } from '../catalog/sealed-catalog';
@@ -636,6 +643,40 @@ export class Session {
     const args = action === 'shutdown' ? { name, force: false } : action === 'run' ? { name, args: [] } : { name };
     try {
       return await this.call('service', action, args, signal);
+    } catch (reason) {
+      if (reason instanceof ReceiptError) return reason.receipt;
+      throw reason;
+    }
+  }
+
+  /** The native players this caller may see, with only the actions the mounted catalog permits. */
+  async nativePlayers(signal?: AbortSignal): Promise<PlayerListing> {
+    let catalog: Receipt;
+    try {
+      catalog = await this.call('fuse', 'get_catalog', { plugin: 'media_player' }, signal);
+    } catch (reason) {
+      // No mounted player authority: there is nothing to offer.
+      if (reason instanceof ReceiptError && reason.receipt.outcome === 'refused') return { choices: [] };
+      throw reason;
+    }
+    const permitted = permittedPlayerMethods(inner(catalog));
+    if (!permitted.has('list')) return { choices: [] };
+    const receipt = await this.playerReceipt('list', {}, signal);
+    const code = playerCode(receipt);
+    return code ? { code } : { choices: parseChoices(inner(receipt), permitted) };
+  }
+
+  /** One typed player action through the shared admission path. Returned, never retried. */
+  async playerAction(action: PlayerAction, target: PlayerTarget, signal?: AbortSignal): Promise<PlayerOutcome> {
+    const args = action === 'launch' ? { application: target } : { instance: target };
+    const receipt = await this.playerReceipt(action, args, signal);
+    const code = playerCode(receipt);
+    return code ? { code } : { result: inner(receipt) };
+  }
+
+  private async playerReceipt(method: string, args: unknown, signal?: AbortSignal): Promise<Receipt> {
+    try {
+      return await this.call('media_player', method, args, signal);
     } catch (reason) {
       if (reason instanceof ReceiptError) return reason.receipt;
       throw reason;
