@@ -340,12 +340,13 @@ export class Session {
       }
       // The mounted self-read reports the caller's actual grants. The guest
       // FUSE operations are filesystem methods, not a get_catalog service.
-      const { principal_id, held_capabilities } = inner(receipt);
+      const { held_capabilities } = inner(receipt);
       const configure = Array.isArray(held_capabilities) && held_capabilities.includes('cap.desktop.configure@v1');
       this.desktopConfigureBox.set(configure);
-      const target = import.meta.env.VITE_DESKTOP_ON_DEMAND_PRINCIPAL;
-      return !!target && principal_id === target && configure &&
-        held_capabilities.includes('cap.desktop.view@v1') && held_capabilities.includes('cap.desktop.start@v1');
+      // The desktop loads on its own capabilities; no compiled principal to
+      // compare against, so a rebuilt bundle cannot lock the owner out.
+      return configure && held_capabilities.includes('cap.desktop.view@v1')
+        && held_capabilities.includes('cap.desktop.start@v1');
     } catch {
       if (!signal.aborted && !get(this.desktop)) this.desktopUnavailableBox.set(true);
       return false;
