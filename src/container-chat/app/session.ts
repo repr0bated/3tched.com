@@ -5,6 +5,7 @@ import { parseDesktopMember, type DesktopMember } from '../shell/desktop-surface
 import { parseSurface, type PickerSurface } from '../shell/picker';
 import { parseSealComment, parseSeals, parseSealsSurface, type SealComment, type SealsPage } from '../shell/seals';
 import { parseLivelog, parseLivelogSurface, type LivelogPage } from '../shell/livelog';
+import { parseRoutingSurface, routingReader } from '../shell/routing';
 import { permittedServices, type AdminService, type ServiceAction } from '../shell/services';
 import { disableChange, parseAccess, type NativeAccess } from '../shell/nativeAccess';
 import {
@@ -175,6 +176,7 @@ export class Session {
     this.desktopSurfaceBox.set(null);
     this.sealsSurfaceBox.set(false);
     this.livelogSurfaceBox.set(false);
+    this.routingSurfaceBox.set(false);
   }
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
@@ -194,6 +196,9 @@ export class Session {
   readonly sealsSurface = readonly(this.sealsSurfaceBox);
   private livelogSurfaceBox = writable(false);
   readonly livelogSurface = readonly(this.livelogSurfaceBox);
+  private routingSurfaceBox = writable(false);
+  /** True once the pinned threetched blob declares the routing surface. */
+  readonly routingSurface = readonly(this.routingSurfaceBox);
   private desktopLinkBox = writable<DesktopLink | null>(null);
   /** The Open action's socket. Rerendering the chatbot does not clear it. */
   readonly desktopLink = readonly(this.desktopLinkBox);
@@ -549,6 +554,7 @@ export class Session {
               this.desktopSurfaceBox.set(parseDesktopMember(f.value));
               this.sealsSurfaceBox.set(parseSealsSurface(f.value));
               this.livelogSurfaceBox.set(parseLivelogSurface(f.value));
+              this.routingSurfaceBox.set(parseRoutingSurface(f.value));
             }
           } else if (f.kind === 'heartbeat' && !received) {
             clearTimeout(deadline);
@@ -718,6 +724,13 @@ export class Session {
     if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed live log receipt.');
     return parseLivelog(inner(receipt));
   }
+
+  /** Recorded routing decisions, schema tags and tag policies, each read within the caller's scope. */
+  readonly routing = routingReader(async (plugin, method, args, signal) => {
+    const receipt = await this.call(plugin, method, args, signal);
+    if (receipt.outcome !== 'completed' || receipt.error) throw new ReceiptError(receipt, 'No completed routing receipt.');
+    return inner(receipt);
+  });
 
   /** Add a non-authoritative comment to one sealed entry. */
   async commentSeal(eventHash: string, text: string, signal?: AbortSignal): Promise<SealComment> {

@@ -8,6 +8,8 @@
   import DesktopSettings from './DesktopSettings.svelte';
   import SealsPanel from './SealsPanel.svelte';
   import LiveLogPanel from './LiveLogPanel.svelte';
+  import RoutingPanel from './RoutingPanel.svelte';
+  import { setRoutingReader } from './routing';
   import ConfirmationShell from './ConfirmationShell.svelte';
   import ServiceAdmin from './ServiceAdmin.svelte';
   import NativeAccess from './NativeAccess.svelte';
@@ -41,6 +43,10 @@
       props: z.strictObject({}),
       description: 'Live log of the Snowball ledger: every entry, agents\' handoffs as they work, and host procfs readings.'
     },
+    RoutingPanel: {
+      props: z.strictObject({}),
+      description: 'Recorded routing decisions with the schema tags and policies behind them, read from the sealed routing methods.'
+    },
     ConfirmationShell: {
       props: z.strictObject({}),
       description: 'Show the caller\'s own pending disruptive actions and send an explicit accept or decline.'
@@ -58,7 +64,7 @@
       description: 'List the native media players the caller may see and send only their permitted, typed actions.'
     }
   }, actions: {} });
-  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, ConfirmationShell, ServiceAdmin, NativeAccess, NativePlayers } });
+  const { registry } = defineRegistry(hostCatalog, { components: { DesktopProvisioning, DesktopSettings, DesktopFrame, GalleryControls, SealsPanel, LiveLogPanel, RoutingPanel, ConfirmationShell, ServiceAdmin, NativeAccess, NativePlayers } });
 </script>
 
 <script lang="ts">
@@ -96,9 +102,10 @@
   const provisioning = $derived(session?.provisioning);
   const desktopMember = $derived(session?.desktopSurface);
   const sealsSurface = $derived(session?.sealsSurface);
-  let showSeals = $state(false);
   const livelogSurface = $derived(session?.livelogSurface);
-  let showLivelog = $state(false);
+  const routingSurface = $derived(session?.routingSurface);
+  // The sealed surface shown in place of the canvas and gallery, if any.
+  let surfaceView = $state<'seals' | 'livelog' | 'routing' | null>(null);
   let ownedLink = $state<DesktopLink | null>(null);
   const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
   let toolsOpen = $state(false);
@@ -119,14 +126,14 @@
       if (!turn) return;
       viewMode = turn.mode;
       spec = turn.next;
-      showSeals = false;
-      showLivelog = false;
+      surfaceView = null;
       toolsOpen = true;
       workspace.scrollTop = 0;
     });
   }
   setProvisioning(() => $provisioning!);
   setDesktopSession(() => session ?? null);
+  setRoutingReader(() => session?.routing ?? null);
   const components = $derived($catalog?.components);
   const galleryApi = $derived(session && components ? galleryFor(session) : null);
   // Plugin state for the canvas's read-only /plugins tree: the feed, plus frames a chat turn's
@@ -244,7 +251,7 @@
         </button>
       {/if}
     <div bind:this={workspace} class="column" id="workspace-tools" hidden={!!session && !toolsOpen}>
-      {#if views.canvas && components && !showSeals && !showLivelog}
+      {#if views.canvas && components && !surfaceView}
         <Canvas spec={views.canvas} {components} {feeds} {forma} />
       {/if}
       {#if $provisioning}
@@ -286,27 +293,36 @@
           } }} />
         </JsonUIProvider>
       {/if}
-      {#if $sealsSurface || $livelogSurface}
+      {#if $sealsSurface || $livelogSurface || $routingSurface}
         <nav class="gallery-switch" aria-label="View">
-          <button type="button" aria-pressed={!showSeals && !showLivelog} onclick={() => { showSeals = false; showLivelog = false; }}>Gallery</button>
+          <button type="button" aria-pressed={!surfaceView} onclick={() => (surfaceView = null)}>Gallery</button>
           {#if $sealsSurface}
-            <button type="button" aria-pressed={showSeals} onclick={() => { showSeals = true; showLivelog = false; }}>Seals</button>
+            <button type="button" aria-pressed={surfaceView === 'seals'} onclick={() => (surfaceView = 'seals')}>Seals</button>
           {/if}
           {#if $livelogSurface}
-            <button type="button" aria-pressed={showLivelog} onclick={() => { showLivelog = true; showSeals = false; }}>Live log</button>
+            <button type="button" aria-pressed={surfaceView === 'livelog'} onclick={() => (surfaceView = 'livelog')}>Live log</button>
+          {/if}
+          {#if $routingSurface}
+            <button type="button" aria-pressed={surfaceView === 'routing'} onclick={() => (surfaceView = 'routing')}>Routing</button>
           {/if}
         </nav>
       {/if}
-      {#if $sealsSurface && showSeals}
+      {#if $sealsSurface && surfaceView === 'seals'}
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'seals', elements: {
             seals: { type: 'SealsPanel', props: {} }
           } }} />
         </JsonUIProvider>
-      {:else if $livelogSurface && showLivelog}
+      {:else if $livelogSurface && surfaceView === 'livelog'}
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'livelog', elements: {
             livelog: { type: 'LiveLogPanel', props: {} }
+          } }} />
+        </JsonUIProvider>
+      {:else if $routingSurface && surfaceView === 'routing'}
+        <JsonUIProvider>
+          <Renderer {registry} spec={{ root: 'routing', elements: {
+            routing: { type: 'RoutingPanel', props: {} }
           } }} />
         </JsonUIProvider>
       {:else if galleryApi}

@@ -49,6 +49,12 @@ import type { CommittedCatalogRoute } from "./router-committed-route";
 import { collectDoorChatReply, doorChatApi, doorChatTransport } from "./door-chat-http";
 import type { AuthorizeTask, Elevate } from "./elevation";
 import { binaryMethods, type BinaryMethod } from "./threetchedfs-surface";
+import { routingReader, type RoutingReader } from "../container-chat/shell/routing";
+
+const ROUTING_READS: Record<string, string> = {
+  routing_decision: "cap.governance.routing-decision.read@v1",
+  schema_tag_registry: "cap.governance.schema-tag-registry.read@v1",
+};
 
 function catalogOptions(providers: CatalogProvider[], models: CatalogModel[]): ProviderOption[] {
   return providers.map((provider) => {
@@ -91,6 +97,8 @@ export interface DoorChatAdapter extends ChatAdapter {
     describe(): Promise<BinaryMethod[]>;
     invoke(method: BinaryMethod, args: Record<string, unknown>, confirmSideEffects: boolean): Promise<unknown>;
   };
+  /** Recorded routing decisions, schema tags and tag policies within the caller's scope. */
+  readonly routing: RoutingReader;
   /** Swap the carried credential (OIA1 renewal) without reconnecting. */
   setIdentity(identity: DoorIdentity): void;
   /** Identity headers for POST /api/chat. */
@@ -249,6 +257,8 @@ export async function connectDoorChatAdapter(
           { expectedSchemaHash: schemaHash })).result;
       },
     },
+    routing: routingReader(async (plugin, method, args) =>
+      (await client.call(plugin, method, args, ROUTING_READS[plugin])).result),
     get providers() { return providers; },
     get pickerModes() { return catalog.modes; },
     get canSelectModel() { return catalog.canSelect; },

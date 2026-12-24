@@ -83,16 +83,14 @@
       </ul>
     {/if}
     <form onsubmit={(event) => { event.preventDefault(); void addComment(eventHash); }}>
-      <label>
-        <span class="visually-hidden">Comment on this entry</span>
-        <input
-          type="text"
-          maxlength="4096"
-          placeholder="Add a comment (not authoritative)"
-          value={drafts[eventHash] ?? ''}
-          oninput={(event) => (drafts[eventHash] = event.currentTarget.value)}
-        />
-      </label>
+      <input
+        type="text"
+        aria-label="Comment on this entry"
+        maxlength="4096"
+        placeholder="Add a comment (not authoritative)"
+        value={drafts[eventHash] ?? ''}
+        oninput={(event) => (drafts[eventHash] = event.currentTarget.value)}
+      />
       <button type="submit" disabled={posting !== '' || !(drafts[eventHash] ?? '').trim()}>
         {posting === eventHash ? 'Saving…' : 'Comment'}
       </button>
@@ -151,114 +149,3 @@
   {/each}
   {#if hasMore}<p class="meta">Showing the latest 50 runs.</p>{/if}
 </section>
-
-<style>
-  .seals {
-    border: 3px solid var(--ink, #000);
-    background: var(--paper, #fff);
-    padding: 0.7rem;
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  h2,
-  h3 {
-    margin: 0;
-  }
-  header button {
-    border: 3px solid var(--ink, #000);
-    background: var(--paper, #fff);
-    font-weight: 700;
-    padding: 0.25rem 0.7rem;
-    cursor: pointer;
-  }
-  .note,
-  .meta {
-    font-size: 0.85rem;
-    opacity: 0.75;
-  }
-  .run {
-    border-top: 3px solid var(--ink, #000);
-    padding: 0.5rem 0;
-  }
-  .summary {
-    white-space: pre-wrap;
-  }
-  .status {
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    border: 2px solid var(--ink, #000);
-    padding: 0 0.3rem;
-  }
-  .status-done {
-    background: var(--ink, #000);
-    color: var(--paper, #fff);
-  }
-  .status-blocked {
-    background: var(--pop-red, #e10600);
-    color: var(--paper, #fff);
-  }
-  .sig-verified,
-  .sig-control_plane {
-    font-weight: 700;
-  }
-  .sig-invalid {
-    color: var(--pop-red, #e10600);
-    font-weight: 700;
-  }
-  .comments {
-    border-left: 3px dashed var(--outline, #888);
-    padding-left: 0.5rem;
-    margin: 0.4rem 0;
-    font-size: 0.85rem;
-  }
-  .comments-label {
-    font-style: italic;
-    opacity: 0.75;
-    margin: 0 0 0.2rem;
-  }
-  .comments ul {
-    margin: 0 0 0.3rem;
-    padding-left: 1rem;
-    font-style: italic;
-  }
-  .comments form {
-    display: flex;
-    gap: 0.3rem;
-  }
-  .comments input {
-    flex: 1;
-    border: 2px solid var(--ink, #000);
-    padding: 0.15rem 0.3rem;
-  }
-  .comments button {
-    border: 2px solid var(--ink, #000);
-    background: var(--paper, #fff);
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-  .calls {
-    padding-left: 1.2rem;
-  }
-  .calls li.failed strong {
-    color: var(--pop-red, #e10600);
-  }
-  pre {
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: 0.8rem;
-    margin: 0.2rem 0;
-    border-left: 3px solid var(--outline, #888);
-    padding-left: 0.4rem;
-  }
-</style>

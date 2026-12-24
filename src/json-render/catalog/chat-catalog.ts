@@ -40,7 +40,7 @@ export const chatCatalog = defineCatalog(schema, {
     workbenchNavigation: {
       props: z.object({}),
       slots: [],
-      description: "Local workspace navigation for canvas, independent accountability evidence, compliance, and routing drafts; does not select a chat mode or grant permissions.",
+      description: "Local workspace navigation for canvas, independent accountability evidence, compliance, and recorded schema routing; does not select a chat mode or grant permissions.",
     },
     tchedRouterPicker: {
       props: z.object({ className: z.string().nullable() }),

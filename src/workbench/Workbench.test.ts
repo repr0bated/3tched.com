@@ -96,7 +96,7 @@ describe("identity workbench", () => {
     expect(screen.getByText("Live lookup not connected")).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Interface canvas" })).not.toBeInTheDocument();
     navigate("Schema routing");
-    expect(screen.getByRole("region", { name: "Schema routing draft" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Schema routing" })).toHaveTextContent("Not connected yet.");
     navigate("threetched");
     expect(screen.getByRole("region", { name: "threetched binary surface" })).toHaveTextContent("Connect to the door to call threetched methods.");
     navigate("Canvas");
@@ -154,27 +154,28 @@ describe("identity workbench", () => {
     expect(within(evidence).getByText("Which tool changed this policy?")).toBeVisible();
   });
 
-  it("creates only inspectable local routing drafts from actual listed models", () => {
-    const adapter = createLocalChatAdapter();
-    const selectRoute = vi.spyOn(adapter, "selectRoute");
-    const submit = vi.spyOn(adapter, "submit");
-    mount(adapter);
+  it("shows recorded routing decisions, tags and policies, and keeps a refused read to its own list", async () => {
+    const routing = {
+      routingDecisions: vi.fn().mockResolvedValue({ items: [{
+        decision_id: "decision-1", verified_identity: { principal_id: "principal-a" },
+        operation_ref: { plugin_id: "openflow", method_key: "add_flow", schema_version: "2.0.0", schema_hash: "schema-abc",
+          subid: "mut.network.openflow.flow.add@v2", schema_field_tags: [] },
+        classification_origin_verified: false, canonical_mappings: [],
+        gate_result: { outcome: "hold", diagnostic: { code: "marker", detail: "Policy marker could not be read" } },
+        shadow_mode: true,
+      }] }),
+      schemaTags: vi.fn().mockResolvedValue({ items: [] }),
+      tagPolicies: vi.fn().mockRejectedValue(new Error("Policy grant required")),
+    };
+    mount({ ...createLocalChatAdapter(), kind: "remote", routing } as unknown as DoorChatAdapter);
     navigate("Schema routing");
-    fireEvent.change(screen.getByLabelText("Schema tag"), { target: { value: "proposed.tag" } });
-    const candidate = screen.getByRole("combobox", { name: "Candidate model" });
-    const options = within(candidate).getAllByRole("option");
-    expect(options).toHaveLength(1 + adapter.providers.reduce((count, provider) => count + provider.models.length, 0));
-    fireEvent.change(candidate, { target: { value: (options[1] as HTMLOptionElement).value } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Execution role" }), { target: { value: "xray_proxy" } });
-    fireEvent.click(screen.getByRole("button", { name: "Inspect local draft" }));
-    expect(screen.getByLabelText("Local routing draft")).toHaveTextContent('"enforcement": "not_applied"');
-    expect(screen.getByLabelText("Local routing draft")).toHaveTextContent('"schemaTag": "proposed.tag"');
-    expect(screen.getByLabelText("Local routing draft")).toHaveTextContent('"executionRole": "xray_proxy"');
-    expect(selectRoute).not.toHaveBeenCalled();
-    expect(submit).not.toHaveBeenCalled();
-    navigate("Canvas");
-    navigate("Schema routing");
-    expect(screen.getByLabelText("Schema tag")).toHaveValue("proposed.tag");
+    const panel = screen.getByRole("region", { name: "Schema routing" });
+    expect(await within(panel).findByRole("heading", { name: "openflow.add_flow" })).toBeVisible();
+    expect(panel).toHaveTextContent("Policy marker could not be read");
+    expect(panel).toHaveTextContent("Shadow");
+    expect(within(panel).getByText("No schema tags registered yet.")).toBeVisible();
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Policy grant required");
+    expect(routing.routingDecisions).toHaveBeenCalledTimes(1);
   });
 
   it("shows no graph assertions or semantic evidence by default", () => {
