@@ -51,6 +51,9 @@ else
 fi
 
 cd "$project_root"
+# The door serves the chat interface, not the marketing site: the container
+# variant is the one whose routes render the desktop shell.
+export VITE_CONTAINER_CHAT=1
 SVELTEKIT_BASE_PATH="${url_prefix%/}" npm run build
 
 # A new index replaces any host-injected runtime configuration. Verify the
@@ -64,9 +67,12 @@ const assets = readdirSync("dist/assets", { recursive: true })
   .filter((file) => file.endsWith(".js"))
   .map((file) => readFileSync(`dist/assets/${file}`, "utf8"));
 
+// The container app resolves its door at runtime, so only the site build
+// inlines these. Both variants still need the values.
+const inline = process.env.VITE_CONTAINER_CHAT !== "1";
 for (const key of ["VITE_OPDBUS_DOOR", "VITE_OPDBUS_ISSUER"]) {
   const value = config[key]?.trim();
-  if (!value || !assets.some((asset) => asset.includes(value))) {
+  if (!value || (inline && !assets.some((asset) => asset.includes(value)))) {
     throw new Error(`Cannot publish: the dashboard build is missing ${key}.`);
   }
 }
