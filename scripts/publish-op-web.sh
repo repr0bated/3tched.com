@@ -59,12 +59,16 @@ node --input-type=module <<'NODE'
 import { readFileSync, readdirSync } from "node:fs";
 import { loadEnv } from "vite";
 
-const config = loadEnv("production", process.cwd(), "VITE_OPDBUS_");
+const config = loadEnv("production", process.cwd(), "VITE_");
 const assets = readdirSync("dist/assets", { recursive: true })
   .filter((file) => file.endsWith(".js"))
   .map((file) => readFileSync(`dist/assets/${file}`, "utf8"));
 
-for (const key of ["VITE_OPDBUS_DOOR", "VITE_OPDBUS_ISSUER"]) {
+for (const key of [
+  "VITE_OPDBUS_DOOR",
+  "VITE_OPDBUS_ISSUER",
+  "VITE_DESKTOP_ON_DEMAND_PRINCIPAL",
+]) {
   const value = config[key]?.trim();
   if (!value || !assets.some((asset) => asset.includes(value))) {
     throw new Error(`Cannot publish: the dashboard build is missing ${key}.`);
