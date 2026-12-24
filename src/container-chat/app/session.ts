@@ -201,6 +201,10 @@ export class Session {
   /** True once the pinned threetched blob declares the routing surface. */
   readonly routingSurface = readonly(this.routingSurfaceBox);
   private desktopLinkBox = writable<DesktopLink | null>(null);
+  private manualClose = false;
+  private retryPending = false;
+  private openAttempt = 0;
+  private desktopFrames = 0;
   /** The Open action's socket. Rerendering the chatbot does not clear it. */
   readonly desktopLink = readonly(this.desktopLinkBox);
   private confirmationsBox = writable<Proposal[]>([]);
@@ -303,13 +307,13 @@ export class Session {
     const controller = new AbortController();
     this.desktopUnavailableBox.set(false);
     this.desktopConfigureBox.set(undefined);
-    // Re-checked on every state and declaration change, not consumed once: an
-    // absent state still opens, and a link that ended reopens without a reload.
+    // Re-checked on every state, declaration and link change, not consumed once:
+    // an absent state still opens, and a link that ended reopens with backoff.
     // `openDesktop` is a no-op while one is held, so this cannot loop.
     const unsubscribe = derived([this.desktop, this.desktopSurface, this.desktopLink],
-      ([view, member, link]) => !link && !!member && view?.mode !== 'off'
+      ([view, , link]) => !link && view?.mode !== 'off'
     ).subscribe(ready => {
-      if (ready) this.openDesktop();
+      if (ready && !this.manualClose && !this.retryPending) this.openDesktop();
     });
     void this.followDesktop(controller.signal);
     const initialize = writable(false);
@@ -431,20 +435,40 @@ export class Session {
   openDesktop(): void {
     if (get(this.desktopLinkBox)) return;
     if (get(this.desktopBox)?.mode === 'off') return;
+    const opened = this.openAttempt;
     const link = DesktopLink.connect();
+    this.manualClose = false;
+    this.desktopUnavailableBox.set(false);
+    this.desktopLinkBox.set(link);
     void link.ended.then(() => {
       if (get(this.desktopLinkBox) !== link) return;
       this.desktopLinkBox.set(null);
+      if (this.manualClose) return;
       this.desktopUnavailableBox.set(true);
+      // Rendered content means the carrier works; only a silent attempt counts.
+      this.retryPending = true;
+      if (this.desktopFrames === 0) this.openAttempt = Math.min(opened + 1, MAX_RECONNECTS);
+      else this.openAttempt = 0;
+      setTimeout(() => {
+        this.retryPending = false;
+        if (this.manualClose || get(this.desktopLinkBox)) return;
+        if (this.desktopFrames > 0 || this.openAttempt < MAX_RECONNECTS) this.openDesktop();
+      }, Math.min(500 * 2 ** this.openAttempt, 8000));
     });
-    this.desktopUnavailableBox.set(false);
-    this.desktopLinkBox.set(link);
   }
 
   /** Ends the view. The chatbot rerender path does not call this. */
   closeDesktop(): void {
+    this.manualClose = true;
+    this.retryPending = false;
     get(this.desktopLinkBox)?.close();
     this.desktopLinkBox.set(null);
+  }
+
+  /** A frame arrived: the carrier works, so the backoff starts over. */
+  noteDesktopFrame(): void {
+    this.desktopFrames += 1;
+    this.openAttempt = 0;
   }
 
   private acquireCallSlot(): Promise<void> {

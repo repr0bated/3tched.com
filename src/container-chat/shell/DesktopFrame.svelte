@@ -16,10 +16,14 @@
   });
 
   onMount(() => {
-    const link = get(current()?.desktopLink);
+    const session = current();
+    const link = get(session?.desktopLink);
     if (!link) return;
     return link.attachSpec(
-      (nextSpec) => { spec = nextSpec; },
+      (nextSpec) => {
+        spec = nextSpec;
+        if (nextSpec) session?.noteDesktopFrame();
+      },
       (nextNote) => { note = nextNote; }
     );
   });

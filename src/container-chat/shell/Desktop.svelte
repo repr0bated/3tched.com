@@ -109,7 +109,7 @@
   const provisioning = $derived(session?.provisioning);
   // The desktop is whatever the link carries. The sealed surface member only
   // declares it (and names the frame); it must not decide whether it shows.
-  const desktopDeclared = $derived(!!session?.desktopSurface);
+  const desktopDeclared = $derived(session?.desktopSurface);
   const sealsSurface = $derived(session?.sealsSurface);
   const livelogSurface = $derived(session?.livelogSurface);
   const routingSurface = $derived(session?.routingSurface);
