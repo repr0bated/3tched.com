@@ -215,11 +215,13 @@ it('blocks turns when reconciliation fails and an earlier read arrives late', as
 it('ignores a late binding for the previous project, selects in the committed mode and refuses a forged Personal selection', async () => {
   const { session, callMethod } = setup();
   const previous = Promise.withResolvers<Receipt>();
-  const unbound = { mode: 'project', provider: '', model: '' };
+  // The door returns the empty pair for an unbound agent; the desktop answers
+  // with its own shipped default instead of leaving the chat waiting.
+  const unbound = { mode: 'project', provider: 'opencode', model: 'deepseek-v4.1-flash' };
   callMethod.mockResolvedValueOnce(completed(project))
     .mockReturnValueOnce(previous.promise)
     .mockResolvedValueOnce(completed({ mode: 'project', project_id: 'p2' }))
-    .mockResolvedValueOnce(completed(unbound))
+    .mockResolvedValueOnce(completed({ mode: 'project', provider: '', model: '' }))
     .mockResolvedValueOnce(completed(binding));
   await session.readContext();
   const stale = session.readSelection('project', offered);

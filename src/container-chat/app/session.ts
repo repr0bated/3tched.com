@@ -17,6 +17,7 @@ export type PlayerListing = { choices: PlayerChoice[] } | { code: PlayerCode };
 export type PlayerOutcome = { result: unknown } | { code: PlayerCode };
 import { choiceInOptions, isChatMode, parsePickerChoice, type PickerChoice, type PickerOptions } from '../../chat/native-routing';
 import type { ChatMode } from '../../chat/chat-mode';
+import { DESKTOP_MODEL, DESKTOP_PROVIDER } from '../../chat/desktop-model';
 import type { SealedComponent } from '../catalog/sealed-catalog';
 import { ReceiptError, type Door, type Receipt } from '../door/types';
 import { createContext } from 'svelte';
@@ -850,8 +851,9 @@ export class Session {
     if (this.contextUnknown || context !== get(this.current)) throw new Error('Chat context changed.');
     // Only the explicit empty pair means unbound. Denials and partial
     // bindings must not enable a write.
+    // No committed value: the desktop's own default answers, never the picker.
     const selection = result.mode === mode && result.provider === '' && result.model === ''
-      ? { mode, provider: '', model: '' }
+      ? { mode, provider: DESKTOP_PROVIDER, model: DESKTOP_MODEL }
       : parsePickerChoice(result, mode);
     this.modelAccess = context;
     this.unknownModels.delete(mode);
