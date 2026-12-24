@@ -74,7 +74,8 @@
   import { JsonUIProvider, Renderer } from '@json-render/svelte';
   import { xfceRegistry } from '../../container-chat/desktop/xfce-registry';
 
-  const enabled = import.meta.env.VITE_DESKTOP_HARNESS === '1';
+  // Dev servers and tests mount it; a production build only when flagged.
+  const enabled = import.meta.env.DEV || import.meta.env.VITE_DESKTOP_HARNESS === '1';
 </script>
 
 <svelte:head><title>Desktop harness</title></svelte:head>

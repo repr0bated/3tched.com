@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '../../test/native';
 import { Session } from '../app/session';
 import type { ChatMode } from '../../chat/chat-mode';
-import ChatCanvas from './ChatCanvas.svelte';
+import Desktop from './Desktop.svelte';
 
 it('styles only ordinary AI SDK replies, even when the same session enters and leaves UI Generator', async () => {
   let mode: ChatMode = 'personal';
@@ -48,7 +48,7 @@ it('styles only ordinary AI SDK replies, even when the same session enters and l
       { headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } });
   });
   try {
-    render(ChatCanvas, { session, openChat: true });
+    render(Desktop, { session, openChat: true });
     const input = await screen.findByRole('textbox', { name: 'Message' });
     const send = async (count: number) => {
       fireEvent.input(input, { target: { value: 'Show recent calls' } });

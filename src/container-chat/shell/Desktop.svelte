@@ -68,7 +68,14 @@
 </script>
 
 <script lang="ts">
-  // The private canvas, floating conversation and model picker share one mounted session.
+  // The desktop: full-bleed canvas with the floating chat drawer and model
+  // picker over it, all on one mounted session. Named for what it composes —
+  // it hosts the json-render `Desktop*` elements (DesktopFrame, DesktopSettings,
+  // DesktopProvisioning) — not for the SDK layers it sits between:
+  //   transport  `src/chat/door-chat-http.ts` (AI SDK `DefaultChatTransport`)
+  //   stream     `src/container-chat/app/ChatPanel.svelte` + `render-stream.ts`
+  //              (chat-sdk turn chunks, one per door `/api/chat` event)
+  //   renderer   `@json-render/svelte` `JsonUIProvider` + `Renderer` here
   import Canvas from '../canvas/Canvas.svelte';
   import ChatPanel from '../app/ChatPanel.svelte';
   import { galleryFor, setGallery, type Gallery } from '../app/gallery';
@@ -237,14 +244,6 @@
             } }} />
           </JsonUIProvider>
         </div>
-      {:else if session}
-        <section class="desktop-landing" aria-label="Desktop workspace">
-          <JsonUIProvider>
-            <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
-              'desktop-settings': { type: 'DesktopSettings', props: {} }
-            } }} />
-          </JsonUIProvider>
-        </section>
       {/if}
       {#if session}
         <button class="tools" type="button" aria-expanded={toolsOpen} aria-controls="workspace-tools"
@@ -272,13 +271,6 @@
         {/key}
       {/if}
       {#if session}
-        {#if showingDesktop}
-          <JsonUIProvider>
-            <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
-              'desktop-settings': { type: 'DesktopSettings', props: {} }
-            } }} />
-          </JsonUIProvider>
-        {/if}
         <JsonUIProvider>
           <Renderer {registry} spec={{ root: 'service-admin', elements: {
             'service-admin': { type: 'ServiceAdmin', props: {} }
@@ -362,6 +354,15 @@
   {#if chat}
     <ChatDock bind:size={chatSize} title="Chat" bottom="{navSpec ? navHeight : 0}px" top="{topHeight}px">
       {#if session}
+        <!-- The settings live in the drawer, not on the page: the desktop loads
+             without them, and they only persist what is already true. -->
+        <div class="settings">
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
+              'desktop-settings': { type: 'DesktopSettings', props: {} }
+            } }} />
+          </JsonUIProvider>
+        </div>
         <ChatPanel
           {session}
           onview={showTurn}
@@ -454,6 +455,12 @@
   .nav-row :global(button) {
     border: 3px solid var(--ink);
     box-shadow: 0 3px 0 var(--paper);
+  }
+  .settings {
+    font-size: .85rem;
+    padding: 0 .5rem;
+    max-height: 40vh;
+    overflow: auto;
   }
   .placeholder {
     margin: 1rem;

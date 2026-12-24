@@ -2,7 +2,7 @@
   // The container door's chat. The page is this origin, and the container is
   // the identity, so nothing here mints or sends a credential.
   import { onMount } from "svelte";
-  import ChatCanvas from "./shell/ChatCanvas.svelte";
+  import Desktop from "./shell/Desktop.svelte";
   import ComplianceView from "./compliance/ComplianceView.svelte";
   import { Session } from "./app/session";
   import { createDoor } from "./door/client";
@@ -30,5 +30,5 @@
     <p role="status">Loading the sealed catalog for compliance…</p>
   {/if}
 {:else}
-  <ChatCanvas {session} {openChat} />
+  <Desktop {session} {openChat} />
 {/if}

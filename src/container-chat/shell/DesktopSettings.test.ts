@@ -2,7 +2,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, render } from '../../test/native';
 import { Session, type DesktopView } from '../app/session';
 import type { Door, Receipt } from '../door/types';
-import ChatCanvas from './ChatCanvas.svelte';
+import Desktop from './Desktop.svelte';
 
 const completed = (result: unknown): Receipt => ({ outcome: 'completed', result });
 const state = (view: DesktopView) => ({
@@ -36,7 +36,7 @@ function fixture(initial: DesktopView, options?: { configure?: boolean; open?: b
     } else await end.promise;
   });
   function mount() {
-    render(ChatCanvas, { session, openChat: true });
+    render(Desktop, { session, openChat: true });
     const feed = session.run();
     onTestFinished(async () => {
       cleanup();

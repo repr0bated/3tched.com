@@ -2,7 +2,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, render } from '../../test/native';
 import { Session } from '../app/session';
 import type { Door, Receipt } from '../door/types';
-import ChatCanvas from './ChatCanvas.svelte';
+import Desktop from './Desktop.svelte';
 
 const digest = 'bc'.repeat(32);
 const wireguard_pubkey = `${'A'.repeat(42)}E=`;
@@ -82,7 +82,7 @@ function fixture(desktop_mode: 'off' | 'on_demand' = 'off') {
     await end.promise;
   });
   function mount() {
-    render(ChatCanvas, { session, openChat: true });
+    render(Desktop, { session, openChat: true });
     const feed = session.run();
     onTestFinished(async () => {
       cleanup();

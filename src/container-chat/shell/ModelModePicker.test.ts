@@ -4,7 +4,7 @@ import ContainerChat from '../ContainerChat.svelte';
 import { Session } from '../app/session';
 import * as client from '../door/client';
 import { ReceiptError, type Receipt } from '../door/types';
-import ChatCanvas from './ChatCanvas.svelte';
+import Desktop from './Desktop.svelte';
 import ModelModePicker from './ModelModePicker.svelte';
 import type { PickerSurface } from './picker';
 
@@ -134,7 +134,7 @@ it('refreshes failed discovery on drawer reopen and reconciles a single model wr
   });
   const feed = session.run();
   try {
-    render(ChatCanvas, { session, openChat: true });
+    render(Desktop, { session, openChat: true });
     const input = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.input(input, { target: { value: 'Unsent draft' } });
     const toggle = screen.getByRole('button', { name: 'Settings' });
@@ -209,7 +209,7 @@ it('keeps the active project context while options load and only presents the gr
   });
   const feed = session.run();
   try {
-    render(ChatCanvas, { session, openChat: true });
+    render(Desktop, { session, openChat: true });
     // Mode lives with the chat; Settings holds provider/model only.
     const project = await screen.findByRole('radio', { name: 'Project' });
     const personal = screen.getByRole('radio', { name: 'Personal' });
@@ -265,7 +265,7 @@ it('keeps settings a collapsed dropdown that floats over the page, and mode pick
   const outside = document.createElement('button');
   document.body.append(outside);
   try {
-    render(ChatCanvas, { session, openChat: true });
+    render(Desktop, { session, openChat: true });
     const toggle = await screen.findByRole('button', { name: 'Settings' });
     const drawer = document.getElementById(toggle.getAttribute('aria-controls')!)!;
     // Collapsed by default: only the toggle shows, and the dropdown is out of the page flow.
