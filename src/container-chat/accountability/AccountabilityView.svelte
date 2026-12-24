@@ -9,11 +9,37 @@
   let busy = $state(false);
   let picked = $state<ShownEvent | null>(null);
   let question = $state('Who, what, when, and who authorized it?');
+  let error = $state('');
+
+  // The mode is the gate: the door refuses an own-session evidence search
+  // outside Accountability mode ("requires this session's Accountability
+  // mode"), so entering the view selects it, once, before the first search.
+  let modeReady: Promise<void> | null = null;
+  function ensureMode(): Promise<void> {
+    modeReady ??= call('project', 'select_context', { mode: 'accountability' })
+      .then(() => undefined)
+      .catch((reason: unknown) => {
+        modeReady = null;
+        throw reason;
+      });
+    return modeReady;
+  }
+  $effect(() => {
+    ensureMode().catch((reason: unknown) => {
+      error = reason instanceof Error ? reason.message : 'The mode could not be selected.';
+    });
+  });
 
   async function search() {
     busy = true;
+    error = '';
     try {
+      await ensureMode();
       results = await searchOwnEvents(call, query);
+    } catch (reason) {
+      // A refusal or an unknown outcome is shown as the door worded it; the
+      // search is a new explicit action, so nothing retries on its own.
+      error = reason instanceof Error ? reason.message : 'The record could not be searched.';
     } finally {
       busy = false;
     }
@@ -26,6 +52,7 @@
     <input class="q" bind:value={query} placeholder="What did you do for the library last week?" aria-label="Search the record" />
     <button class="go display" type="submit" disabled={busy}>Search the record</button>
   </form>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
   <ol class="results">
     {#each results as e (e.event_id)}
       <li class="panel" class:picked={picked?.event_id === e.event_id}>
@@ -54,5 +81,6 @@
   .pick { all: unset; cursor: pointer; display: grid; gap: 0.2rem; width: 100%; }
   .picked { background: var(--pop-yellow); }
   .hash { font-family: ui-monospace, monospace; word-break: break-all; }
+  .error { margin: 0; border: var(--outline); padding: 0.4rem 0.6rem; font-family: ui-monospace, monospace; word-break: break-word; }
   .ask { display: grid; gap: 0.5rem; }
 </style>

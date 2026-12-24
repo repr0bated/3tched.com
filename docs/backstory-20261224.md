@@ -311,14 +311,15 @@ mount is empty. Requirement 6c.1 and 6c.4 have no caller-reachable source.
 **The client is not the blocker, except once.** The wired trial view is
 `src/container-chat/accountability/AccountabilityView.svelte` ("On the stand", mounted at
 `src/container-chat/shell/Shell.svelte:41`), which really does call `searchOwnEvents`
-(`accountability/search.ts:28`) and builds the question with `standQuestion` (`:52`). It never selects
-Accountability mode, so on a fresh session the first search always refuses. The older dashboard panel
+(`accountability/search.ts:28`) and builds the question with `standQuestion` (`:52`). It never selected
+Accountability mode, so on a fresh session the first search always refused; it now selects the mode
+on entry and shows the refusal. The older dashboard panel
 `src/svelte/AccountabilityEvidence.svelte` is the one that says "Not connected" (`:22`) because it
 only appends drafts (`:60`, `:90`) — two panels, one spec, neither satisfying it.
 
 **Verdict, in the four terms offered.** Not a missing capability, not a method withheld from the
 route, not a failing query, not an empty store: it is **a Cozo/Qdrant query whose results a pruned
-chain cannot confirm**, behind a **mode gate the view never sets**, with the anchoring half absent.
+chain cannot confirm**, behind a **mode gate the view never set** (both fixed 2026-12-24), with the anchoring half absent.
 Secondary and separate: the `qdrant` plugin speaks REST on 6333, which the nft table
 `qdrant_grpc_only` rejects ("REST disabled, gRPC-only on 6334"), so plugin-level qdrant reads fail
 too; the search path uses gRPC 6334 and is unaffected.
@@ -326,9 +327,13 @@ too; the search path uses gRPC 6334 and is unaffected.
 **What would light it, smallest first.**
 
 1. Select the mode in the view: one `project.select_context {"mode":"accountability"}` before the
-   first search, and again on mount — a few lines in `AccountabilityView.svelte`.
+   first search, and again on mount — a few lines in `AccountabilityView.svelte`. **Done
+   2026-12-24** — the view selects the mode on entry and before every search, and shows the
+   refusal in its error line.
 2. Stop hiding the reason: carry `Denied` through the fuse/plugin-bus disclosure path so a refusal
    reads "switch to Accountability" instead of `outcome_unknown`, and let the panel retry a denial.
+   **Done 2026-12-24** — the bridge records a denial as a refusal before effect, keeps its own
+   message, and hands it to the caller.
 3. Reconcile the two stores: rebuild `snowball_footprints` from the retained chain and drop points
    whose event left it, then keep the rule — prune vectors when the chain prunes, or stop pruning.
 4. Give the second half a source: wrap `op-public-record` (or its Cozo link) as a sealed read, so a
