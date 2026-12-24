@@ -16,279 +16,198 @@ const stateLabel: Record<string, string> = {
   disconnected: 'Desktop disconnected'
 };
 
-type Stage = {
-  frame: number;
-  epoch: number;
-  canvas: OffscreenCanvas;
-  pending: number;
-  ended: boolean;
-  token: number;
-};
+const WORKING: Record<string, true> = { starting: true, ready: true, viewOnly: true };
+/** One desktop turn may outlive the chat's default; six hours is the door's ceiling. */
+const TURN_SECONDS = 6 * 60 * 60;
+const CHUNK = 0x8000;
 
-/** One admitted desktop socket. A canvas may attach and detach; that does not end the socket. */
+function decode64(value: string): Uint8Array {
+  const raw = atob(value);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return bytes;
+}
+
+function encode64(bytes: Uint8Array): string {
+  let raw = '';
+  for (let index = 0; index < bytes.length; index += CHUNK) {
+    raw += String.fromCharCode(...bytes.subarray(index, index + CHUNK));
+  }
+  return btoa(raw);
+}
+
+/**
+ * One admitted desktop carried by its own chat turn. The door mixes `data-xfce`
+ * tab parts into that turn's chunked body; actions return on the same URL.
+ */
 export class DesktopLink {
   readonly ended: Promise<void>;
-  #resolveEnded: () => void;
+  #resolveEnded!: () => void;
+  #turn = crypto.randomUUID();
+  #abort = new AbortController();
   #wire = new DesktopWire();
-  #socket: WebSocket;
-  #decoded = 0n;
-  #token = 0;
-  #stage: Stage | undefined;
-  #published: OffscreenCanvas | undefined;
-  #present: { frame: number; epoch: number } | undefined;
-  #canvas: HTMLCanvasElement | undefined;
-  #notify: ((note: string) => void) | undefined;
   #spec: Spec | null = null;
   #onSpec: ((spec: Spec | null) => void) | undefined;
-  #cursor: ImageBitmap | null = null;
-  #cursorAt = { x: 0, y: 0, hotX: 0, hotY: 0 };
+  #notify: ((note: string) => void) | undefined;
   #failed = false;
   #note = 'Opening the desktop';
 
   private constructor() {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.ended = promise;
-    this.#resolveEnded = resolve;
-    const url = new URL('/api/desktop', window.location.href);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    this.#socket = new WebSocket(url, DESKTOP_PROTOCOL);
-    this.#socket.binaryType = 'arraybuffer';
-    this.#socket.onmessage = (event) => this.#receive(event);
-    this.#socket.onerror = () => {
-      this.#note = 'Desktop unavailable';
-      this.#notify?.(this.#note);
-    };
-    this.#socket.onclose = () => {
-      this.#spec = null;
-      this.#onSpec?.(null);
-      if (!this.#failed) {
-        this.#note = 'Desktop disconnected';
-        this.#notify?.(this.#note);
-      }
-      this.#resolveEnded();
-    };
+    this.ended = new Promise<void>((resolve) => { this.#resolveEnded = resolve; });
+    void this.#load();
   }
 
   static connect(): DesktopLink {
     return new DesktopLink();
   }
 
-  /** Show the last published frame. Detach on rerender; the socket stays open. */
-  attach(canvas: HTMLCanvasElement, notify: (note: string) => void): () => void {
-    this.#canvas = canvas;
-    this.#notify = notify;
-    notify(this.#note);
-    if (this.#blit() && this.#present && this.#socket.readyState === WebSocket.OPEN) {
-      const present = this.#present;
-      this.#present = undefined;
-      this.#socket.send(this.#wire.encode(present.epoch, { type: 'presented', frame: present.frame }));
+  async #load(): Promise<void> {
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        cache: 'no-store',
+        signal: this.#abort.signal,
+        body: JSON.stringify({
+          id: this.#turn,
+          desktop: true,
+          messages: [{
+            id: crypto.randomUUID(),
+            role: 'user',
+            parts: [{ type: 'text', text: 'Show my desktop.' }]
+          }],
+          mode: 'ui_render',
+          options: { semantic_search: false, keep_memory: false, max_seconds: TURN_SECONDS }
+        })
+      });
+      if (!response.ok || !response.body) throw new Error(`Desktop turn refused (${response.status})`);
+      await this.#read(response.body);
+      this.#setNote('Desktop disconnected');
+    } catch {
+      if (!this.#abort.signal.aborted) {
+        this.#failed = true;
+        this.#setNote('Desktop unavailable');
+      }
+    } finally {
+      this.#spec = null;
+      this.#onSpec?.(null);
+      this.#resolveEnded();
     }
-    return () => {
-      if (this.#canvas === canvas) this.#canvas = undefined;
-      if (this.#notify === notify) this.#notify = undefined;
-    };
   }
 
-  /** Attach a @json-render/svelte SpecStream consumer. Detach on rerender; the socket stays open. */
+  /** Read the turn's SSE body until the door ends it. */
+  async #read(body: ReadableStream<Uint8Array>): Promise<void> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n');
+      for (let split = buffer.indexOf('\n\n'); split >= 0; split = buffer.indexOf('\n\n')) {
+        const block = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        this.#event(block);
+      }
+    }
+  }
+
+  #event(block: string): void {
+    let kind = 'message';
+    const data: string[] = [];
+    for (const line of block.split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      const colon = line.indexOf(':');
+      const field = colon < 0 ? line : line.slice(0, colon);
+      const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
+      if (field === 'event') kind = value;
+      else if (field === 'data') data.push(value);
+    }
+    if (!data.length) return;
+    const text = data.join('\n');
+    if (kind !== 'message') return;
+    if (text === '[DONE]') return;
+    let chunk: unknown;
+    try { chunk = JSON.parse(text); } catch { return; }
+    if (!chunk || typeof chunk !== 'object') return;
+    const { type } = chunk as { type?: unknown };
+    if (type === 'error') {
+      const errorText = 'errorText' in chunk && typeof chunk.errorText === 'string'
+        ? chunk.errorText : 'Desktop unavailable';
+      this.#failed = true;
+      this.#setNote(errorText);
+      return;
+    }
+    if (type !== 'data-xfce' || !('data' in chunk)) return;
+    const data_ = chunk.data;
+    if (!data_ || typeof data_ !== 'object' || !('tab' in data_) || typeof data_.tab !== 'string') return;
+    this.#tab(data_.tab);
+  }
+
+  #tab(base64: string): void {
+    let record: DisplayRecord;
+    try {
+      record = this.#wire.decode(decode64(base64));
+    } catch {
+      this.#setNote('Desktop record rejected');
+      return;
+    }
+    if (record.type === 'ping') {
+      this.#send(this.#wire.encode(record.epoch, { type: 'pong', challenge: record.challenge }));
+      return;
+    }
+    if (record.type === 'state') {
+      this.#setNote(stateLabel[record.state] ?? record.state);
+      if (!WORKING[record.state]) {
+        this.#spec = null;
+        this.#onSpec?.(null);
+      }
+      return;
+    }
+    if (record.type !== 'patch') return;
+    this.#spec = applyDesktopPatches(this.#spec, record.patches);
+    this.#onSpec?.(this.#spec);
+  }
+
+  #setNote(note: string): void {
+    this.#note = note;
+    this.#notify?.(note);
+  }
+
+  /** Show the current note on attach. Detach on rerender; the turn stays open. */
   attachSpec(onSpec: (spec: Spec | null) => void, notify: (note: string) => void): () => void {
     this.#onSpec = onSpec;
     this.#notify = notify;
     notify(this.#note);
-    onSpec(this.#spec);
+    if (this.#spec) onSpec(this.#spec);
     return () => {
       if (this.#onSpec === onSpec) this.#onSpec = undefined;
       if (this.#notify === notify) this.#notify = undefined;
     };
   }
 
-  /** Dispatch a structured xfceCatalog action over 3tched.desktop.v1. */
+  /** Dispatch a structured xfceCatalog action back to the live attachment. */
   sendAction(action: string, params: Record<string, unknown> = {}): void {
-    if (this.#failed || this.#socket.readyState !== WebSocket.OPEN) return;
-    try {
-      this.#socket.send(this.#wire.encode(0, { type: 'action', action, params }));
-    } catch {
-      /* Ignore if wire is not yet ready or already closed. */
-    }
+    if (this.#failed || this.#abort.signal.aborted) return;
+    this.#send(this.#wire.encode(0, { type: 'action', action, params }));
   }
 
-  /** Explicit Disconnect. A chatbot rerender must not call this. */
+  #send(tab: Uint8Array): void {
+    void fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: this.#turn, action: encode64(tab) }),
+      keepalive: true
+    }).catch(() => {});
+  }
+
+  /** Explicit Disconnect. Dropping the body releases the attachment. */
   close(): void {
-    this.#stage = undefined;
-    this.#present = undefined;
-    if (this.#socket.readyState === WebSocket.OPEN) {
-      try {
-        this.#socket.send(this.#wire.encode(0, { type: 'disconnect' }));
-      } catch {
-        /* The socket already rejected the session. */
-      }
+    if (!this.#abort.signal.aborted && !this.#failed) {
+      try { this.#send(this.#wire.encode(0, { type: 'disconnect' })); } catch { /* already closed */ }
     }
-    this.#socket.close();
-    this.#cursor?.close();
-    this.#cursor = null;
-  }
-
-  #credit(epoch: number, size: number) {
-    this.#decoded += BigInt(size);
-    if (this.#socket.readyState !== WebSocket.OPEN) return;
-    this.#socket.send(this.#wire.encode(epoch, { type: 'credit', bytes: this.#decoded }));
-  }
-
-  #blit(): boolean {
-    const published = this.#published;
-    const canvas = this.#canvas;
-    if (!published || !canvas) return false;
-    canvas.width = published.width;
-    canvas.height = published.height;
-    const view = canvas.getContext('2d', { alpha: false });
-    if (!view) return false;
-    view.drawImage(published, 0, 0);
-    if (this.#cursor) view.drawImage(this.#cursor, this.#cursorAt.x - this.#cursorAt.hotX, this.#cursorAt.y - this.#cursorAt.hotY);
-    return true;
-  }
-
-  #publishIfReady() {
-    const stage = this.#stage;
-    if (!stage || !stage.ended || stage.pending !== 0) return;
-    this.#published = stage.canvas;
-    this.#present = { frame: stage.frame, epoch: stage.epoch };
-    this.#stage = undefined;
-    if (!this.#blit() || !this.#present || this.#socket.readyState !== WebSocket.OPEN) return;
-    const present = this.#present;
-    this.#present = undefined;
-    this.#socket.send(this.#wire.encode(present.epoch, { type: 'presented', frame: present.frame }));
-  }
-
-  #fail(message: string) {
-    this.#failed = true;
-    this.#stage = undefined;
-    this.#present = undefined;
-    this.#note = message;
-    this.#notify?.(message);
-    this.#socket.close();
-  }
-
-  #receive(event: MessageEvent) {
-    if (!(event.data instanceof ArrayBuffer)) {
-      this.#fail('Desktop record rejected');
-      return;
-    }
-    const bytes = new Uint8Array(event.data);
-    let record: DisplayRecord;
-    try {
-      record = this.#wire.decode(bytes);
-      if (record.type === 'ping') {
-        this.#socket.send(this.#wire.encode(record.epoch, { type: 'pong', challenge: record.challenge }));
-      }
-    } catch {
-      this.#fail('Desktop record rejected');
-      return;
-    }
-    if (record.type === 'state') {
-      this.#note = stateLabel[record.state] ?? record.state;
-      this.#notify?.(this.#note);
-      if (record.state !== 'starting' && record.state !== 'ready' && record.state !== 'viewOnly') {
-        this.#spec = null;
-        this.#onSpec?.(null);
-      }
-      return;
-    }
-    if (record.type === 'patch') {
-      this.#spec = applyDesktopPatches(this.#spec, record.patches);
-      this.#onSpec?.(this.#spec);
-      return;
-    }
-    if (record.type === 'begin') {
-      const canvas = new OffscreenCanvas(record.width, record.height);
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) {
-        this.#fail('Desktop record rejected');
-        return;
-      }
-      if (record.full) ctx.fillRect(0, 0, record.width, record.height);
-      else if (this.#published) ctx.drawImage(this.#published, 0, 0);
-      else {
-        this.#fail('Desktop record rejected');
-        return;
-      }
-      this.#token += 1;
-      this.#stage = {
-        frame: record.frame, epoch: record.epoch, canvas, pending: 0, ended: false, token: this.#token
-      };
-      this.#credit(record.epoch, bytes.byteLength);
-      return;
-    }
-    if (record.type === 'tile') {
-      const stage = this.#stage;
-      if (!stage || stage.epoch !== record.epoch) {
-        this.#fail('Desktop record rejected');
-        return;
-      }
-      const ctx = stage.canvas.getContext('2d', { alpha: false });
-      if (!ctx) {
-        this.#fail('Desktop record rejected');
-        return;
-      }
-      if (record.encoding === 'rgb24') {
-        const image = ctx.createImageData(record.width, record.height);
-        const src = record.pixels;
-        for (let i = 0, j = 0; i + 2 < src.length; i += 3, j += 4) {
-          image.data[j] = src[i];
-          image.data[j + 1] = src[i + 1];
-          image.data[j + 2] = src[i + 2];
-          image.data[j + 3] = 255;
-        }
-        ctx.putImageData(image, record.x, record.y);
-        this.#credit(record.epoch, bytes.byteLength);
-        return;
-      }
-      const token = stage.token;
-      const frame = stage.frame;
-      const size = bytes.byteLength;
-      const point = { x: record.x, y: record.y };
-      stage.pending += 1;
-      createImageBitmap(new Blob([record.pixels], { type: 'image/png' })).then((bitmap) => {
-        const current = this.#stage;
-        if (!current || current.token !== token || current.frame !== frame) {
-          bitmap.close();
-          return;
-        }
-        current.canvas.getContext('2d', { alpha: false })?.drawImage(bitmap, point.x, point.y);
-        bitmap.close();
-        current.pending -= 1;
-        this.#credit(record.epoch, size);
-        this.#publishIfReady();
-      }).catch(() => this.#fail('Desktop tile rejected'));
-      return;
-    }
-    if (record.type === 'end') {
-      const stage = this.#stage;
-      if (!stage || stage.frame !== record.frame) {
-        this.#fail('Desktop record rejected');
-        return;
-      }
-      stage.ended = true;
-      this.#credit(record.epoch, bytes.byteLength);
-      this.#publishIfReady();
-      return;
-    }
-    if (record.type === 'cursor') {
-      this.#cursorAt = { x: record.x, y: record.y, hotX: record.hotX, hotY: record.hotY };
-      if (record.width === 0 || record.height === 0) {
-        this.#credit(record.epoch, bytes.byteLength);
-        this.#blit();
-        return;
-      }
-      const rgba = new Uint8ClampedArray(record.rgba);
-      createImageBitmap(new ImageData(rgba, record.width, record.height)).then((bitmap) => {
-        if (this.#failed || this.#socket.readyState === WebSocket.CLOSED) {
-          bitmap.close();
-          return;
-        }
-        this.#cursor?.close();
-        this.#cursor = bitmap;
-        this.#credit(record.epoch, bytes.byteLength);
-        this.#blit();
-      }).catch(() => this.#fail('Desktop cursor rejected'));
-    }
+    this.#abort.abort();
+    this.#spec = null;
+    this.#onSpec?.(null);
   }
 }
