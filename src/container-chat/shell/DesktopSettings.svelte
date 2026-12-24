@@ -128,17 +128,21 @@
           {/if}
         {/if}
       </form>
-      <button type="button" disabled={busy || (!held && committed.phase !== 'attached')} onclick={disconnect}>Disconnect</button>
-      <button type="button" disabled={held || busy || committed.mode !== 'on_demand' || (committed.phase !== 'inactive' && committed.phase !== 'running')} onclick={openDesktop}>Open desktop</button>
       {#if $unavailable && !held}
-        <p role="alert">{committed.mode === 'off' ? 'Desktop setup was not confirmed.' : 'The desktop connection ended. Select Open desktop to reconnect.'}</p>
+        <p>{committed.mode === 'off' ? 'Desktop setup was not confirmed.' : 'The desktop connection ended. Select Open desktop to reconnect.'}</p>
       {/if}
     {/if}
   {:else if $unavailable}
-    <p role="alert">Desktop state unavailable. Check workspace access and the host-projected desktop mount.</p>
+    <p class="note">No committed desktop record; it opens on demand anyway.</p>
   {:else}
-    <p>Waiting for the committed desktop state…</p>
+    <p class="note">Reading the desktop state…</p>
   {/if}
+  <!-- The settings only persist what is already true: the view opens from the
+       link, so these stay usable with no record at all. -->
+  <div class="row">
+    <button type="button" disabled={busy || !held} onclick={disconnect}>Disconnect</button>
+    <button type="button" disabled={held || busy || committed?.mode === 'off'} onclick={openDesktop}>Open desktop</button>
+  </div>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if staleWarning}<p role="alert">The desktop changed. Review turning it off again.</p>{/if}
   {#if shown}<p role="status">{shown}</p>{/if}
@@ -147,6 +151,8 @@
   section { margin-bottom: 1.25rem; }
   h2 { margin: 0 0 .5rem; }
   p { margin: .55rem 0; }
+  .note { font-weight: 400; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; margin: .4rem 0; }
   legend, label, [role='alert'], [role='status'] { font-weight: 700; }
   fieldset { display: flex; flex-wrap: wrap; gap: .5rem 1rem; border: 2px solid var(--ink); min-width: 0; }
   fieldset label { display: flex; align-items: center; min-height: 2rem; }

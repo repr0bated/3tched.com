@@ -100,14 +100,16 @@
   let galleryView = $state<'candidates' | 'catalog'>('candidates');
   const catalog = $derived(session?.catalog);
   const provisioning = $derived(session?.provisioning);
-  const desktopMember = $derived(session?.desktopSurface);
+  // The desktop is whatever the link carries. The sealed surface member only
+  // declares it (and names the frame); it must not decide whether it shows.
+  const desktopDeclared = $derived(!!session?.desktopSurface);
   const sealsSurface = $derived(session?.sealsSurface);
   const livelogSurface = $derived(session?.livelogSurface);
   const routingSurface = $derived(session?.routingSurface);
   // The sealed surface shown in place of the canvas and gallery, if any.
   let surfaceView = $state<'seals' | 'livelog' | 'routing' | null>(null);
   let ownedLink = $state<DesktopLink | null>(null);
-  const showingDesktop = $derived(!!$desktopMember && !!ownedLink);
+  const showingDesktop = $derived(!!ownedLink);
   let toolsOpen = $state(false);
   let showProvisioning = $state(false);
   let workspace: HTMLDivElement;
@@ -228,7 +230,7 @@
   </div>
   <main class="canvas" aria-label="Canvas">
       {#if showingDesktop}
-        <div class="desktop-frame">
+        <div class="desktop-frame" data-declared={$desktopDeclared ? 'yes' : 'no'}>
           <JsonUIProvider>
             <Renderer {registry} spec={{ root: 'desktop', elements: {
               desktop: { type: 'DesktopFrame', props: {} }

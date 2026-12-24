@@ -302,15 +302,13 @@ export class Session {
     const controller = new AbortController();
     this.desktopUnavailableBox.set(false);
     this.desktopConfigureBox.set(undefined);
-    // The private state and sealed canvas declaration can arrive in either order.
-    // Consume the login request once, never on disconnect or a catalog refresh.
-    let pending = true;
-    const unsubscribe = derived([this.desktop, this.desktopSurface], ([view, member]) =>
-      !!member && view?.mode === 'on_demand' && (view.phase === 'inactive' || view.phase === 'running')
+    // Re-checked on every state and declaration change, not consumed once: an
+    // absent state still opens, and a link that ended reopens without a reload.
+    // `openDesktop` is a no-op while one is held, so this cannot loop.
+    const unsubscribe = derived([this.desktop, this.desktopSurface, this.desktopLink],
+      ([view, member, link]) => !link && !!member && view?.mode !== 'off'
     ).subscribe(ready => {
-      if (!pending || !ready) return;
-      pending = false;
-      this.openDesktop();
+      if (ready) this.openDesktop();
     });
     void this.followDesktop(controller.signal);
     const initialize = writable(false);
@@ -423,11 +421,14 @@ export class Session {
     return { state, confirmation };
   }
 
-  /** One connection. Inactive or running, on demand, and only when none is held. */
+  /**
+   * One connection, whenever none is held. The committed view and phase are
+   * advisory only: an absent or unreadable state reads as on demand, so the
+   * desktop loads without a settings record. Only a committed `off` declines.
+   */
   openDesktop(): void {
-    if (get(this.desktopLinkBox) || !get(this.desktopSurfaceBox)) return;
-    const view = get(this.desktopBox);
-    if (view?.mode !== 'on_demand' || (view.phase !== 'inactive' && view.phase !== 'running')) return;
+    if (get(this.desktopLinkBox)) return;
+    if (get(this.desktopBox)?.mode === 'off') return;
     const link = DesktopLink.connect();
     void link.ended.then(() => {
       if (get(this.desktopLinkBox) !== link) return;
