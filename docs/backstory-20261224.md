@@ -255,6 +255,85 @@ the view itself is still open: `search_own_events` returns `outcome_unknown` (ta
 "489 documents on chunk format v3" status is project notes that the wiki did not re-check
 (`3tchedDbus/docs/wiki/src/unconfirmed.md`).
 
+### Why the trial panel is dark
+
+Diagnosed read-only on antix1, 2026-12-24, as the caller the panel uses. No code, grant or store
+changed.
+
+**Where the method is.** The live sealed declaration is in
+`/dev/shm/opdbus/plugin-blobs/snowball.cec72a567aae82ff.blob` and its `…idx` method table, seeded
+from `3tchedDbus/crates/op-plugins/src/state_plugins/snowball_plugin.rs:513-522`, capability constant
+`:123`. What the caller sees is `operations/snowball/search_own_events/metadata.json` on its own
+mount: `side_effect: read`, `required_capability: cap.obs.snowball.events.self.search@v1`,
+`subid: obs.service.snowball.events.self.search@v1`. Dispatch is served —
+`3tchedDbus/crates/op-grpc-bridge/src/runtime_misc_snowball.rs:34` admits the method, `:54` routes it;
+a second canonical path exists at `3tchedDbus/crates/op-grpc-bridge/src/mutation_engine.rs:5139` →
+`accountability_search.rs:11-22`. The gate sits at `runtime_misc_snowball.rs:613-642`: it requires
+that capability, reads the asking session's context in process, and refuses unless the session is in
+Accountability mode.
+
+**Reproduction.** Same call, both mounts, identical request
+`{"query":"which tool calls changed this policy","limit":5}`:
+
+```text
+Gnoppix container_bound mount, session mode `personal`:
+  stage: outcome_unknown
+  … kind=Denied own-session evidence search requires this session's Accountability mode
+Host mount (/run/mounts/3tchedFS), session mode `personal`:
+  stage: outcome_unknown
+  … kind=Denied own-session evidence search requires this session's Accountability mode
+```
+
+The refusal is correct, but the caller never sees `Denied` — both mounts collapse it into
+`outcome_unknown`, "canonical execution did not establish disclosure"
+(`runtime_fuse.rs:2635`, `runtime_plugin_bus.rs:911`), and the fsync fails `EIO`.
+
+After `project.select_context {"mode":"accountability"}`, the same call **completes** on both mounts
+(`outcome: completed`, `embedding_model: voyage-4-large`), so the capability is held and the route
+serves. What it returns is the defect: on Gnoppix, `matches: []` with `rejected_hits: 5`.
+
+**Why every hit is rejected.** Qdrant's `snowball_footprints` answers (5 hits) but the bridge resolves
+each hit's `event_hash` against the *retained* chain (`runtime_misc_snowball.rs:671` builds the map,
+`:695-707` rejects a miss). The two stores have diverged: the chain holds 3,374 events and starts at
+event id 332, 2026-12-22T04:43Z; the collection holds 5,311 points, 191 of them for this session,
+spanning 2026-12-17T20:58Z–2026-12-24T13:11Z. Every indexed event from before the 22nd has left the
+chain, so those hits die silently as `rejected_hits`. `verify_chain` still says `valid: true` over the
+3,374 it keeps. A query aimed at retained events resolves normally (event 11769 came back, 4
+rejected), so the mechanism is not broken — the pruned tail is.
+
+**The two halves, judged separately.** (1) `search_own_events`: served, capability held, query fine,
+result untrustworthy because it cannot tell "no record" from "record pruned". (2) The panel's evidence
+read: hashes and timestamps render, but nothing exposes whether the chain head is anchored or lets the
+user check a receipt against the public record — `op-public-record` is a binary
+(`/usr/local/libexec/op-dbus/bin/op-public-record`), not a sealed method, and `publications/` on the
+mount is empty. Requirement 6c.1 and 6c.4 have no caller-reachable source.
+
+**The client is not the blocker, except once.** The wired trial view is
+`src/container-chat/accountability/AccountabilityView.svelte` ("On the stand", mounted at
+`src/container-chat/shell/Shell.svelte:41`), which really does call `searchOwnEvents`
+(`accountability/search.ts:28`) and builds the question with `standQuestion` (`:52`). It never selects
+Accountability mode, so on a fresh session the first search always refuses. The older dashboard panel
+`src/svelte/AccountabilityEvidence.svelte` is the one that says "Not connected" (`:22`) because it
+only appends drafts (`:60`, `:90`) — two panels, one spec, neither satisfying it.
+
+**Verdict, in the four terms offered.** Not a missing capability, not a method withheld from the
+route, not a failing query, not an empty store: it is **a Cozo/Qdrant query whose results a pruned
+chain cannot confirm**, behind a **mode gate the view never sets**, with the anchoring half absent.
+Secondary and separate: the `qdrant` plugin speaks REST on 6333, which the nft table
+`qdrant_grpc_only` rejects ("REST disabled, gRPC-only on 6334"), so plugin-level qdrant reads fail
+too; the search path uses gRPC 6334 and is unaffected.
+
+**What would light it, smallest first.**
+
+1. Select the mode in the view: one `project.select_context {"mode":"accountability"}` before the
+   first search, and again on mount — a few lines in `AccountabilityView.svelte`.
+2. Stop hiding the reason: carry `Denied` through the fuse/plugin-bus disclosure path so a refusal
+   reads "switch to Accountability" instead of `outcome_unknown`, and let the panel retry a denial.
+3. Reconcile the two stores: rebuild `snowball_footprints` from the retained chain and drop points
+   whose event left it, then keep the rule — prune vectors when the chain prunes, or stop pruning.
+4. Give the second half a source: wrap `op-public-record` (or its Cozo link) as a sealed read, so a
+   cited hash can report its anchoring state and be checked against the public record.
+
 ---
 
 ## 6. Where the homepage lives
