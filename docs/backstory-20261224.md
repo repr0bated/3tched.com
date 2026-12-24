@@ -136,6 +136,8 @@ runtime there).
 | **Kiroween** | Kiro hackathon; entered as a personal project, deadline 2026-12-04 14:00 PT | `3tchedDbus/KIROWEEN.md` |
 | **Emergent** | Brand engagement `9955e772-bbb4-4fc6-81d1-a0580ad973fa`; produced the brand plan, site copy, concepts and the live kit; the homepage is served from `assets.emergent.sh` | `docs/brand/*`; `https://3tched.com/` |
 | **Subsidiary** | His earlier container UI project; the private container UI and comic preview are adapted from it | `3tched.com/NOTICE` |
+| **3tched LLC** | The company behind the product; "The product and company (3tched LLC)" | `3tchedDbus/docs/wiki/src/guide/what-is-3tched.md` |
+| **Perspective** | The host's wildcard TLS identity and UI domain (e.g. `my.perspective.3tched.com`) | `3tchedDbus/docs/wiki/src/guide/what-is-3tched.md` |
 | **demo** | Second workstation account; empty of project work | `/home/demo` listing |
 | **Cargeeks lawsuit** | A NotebookLM notebook name only — a legal matter, topic unrecorded in the notebook | `existing-snapshot-20261221/cargeeks-lawsuit__bd116ee9` (only `sources.json`) **[UNVERIFIED]** |
 | **Models as named workers** | Claude Opus 5.5 / "Claude Duet", Codex, Composer 2.5 (Cursor), Grok, omp, Hermes, Devin, Haiku, bigpickle, opencode; `Luna` and `Sol` are Cargo/read-only roles, `sonic` a non-Cargo execution role | `HANDOFF.md` rows; `.archive/handoff/HANDOFF-archive-20261126.md:2825` |
@@ -179,7 +181,83 @@ we'll run the checks. But if we don't run into a problem, then we won't."
 
 ---
 
-## 5. Where the homepage lives
+## 5. The product: the accountability view
+
+The pitch is made literal here, and it is the reason the rest exists. The chat's own picker has
+carried an **accountability** mode since `286f6a1` (2026-09-19); the view itself is requirement 6c of
+the canvas spec (`3tchedDbus/.kiro/specs/chat-canvas-ui/requirements.md`) and the panel is
+`src/svelte/AccountabilityEvidence.svelte`, whose heading is the owner's own phrase: **"Put the
+chatbot on trial"**.
+
+**Shape.** One surface: the chat at the top, semantic search at the bottom. The panel toggles between
+them — `Semantic` and `Chatbot` — with the search's placeholder "Which tool calls changed this
+policy?" and the chat's "Why did this tool call return that result?", and the standing note "Drafts
+are not testimony." The user puts the chatbot on trial about its own actions and asks why, when, who,
+where, what, in whatever order they like. The chatbot answers from its own trail; the search
+(`container-chat/accountability/search.ts`, over `snowball.search_own_events`) grounds each answer by
+returning the matching entries — event id, event hash, previous hash, plugin, method, timestamp,
+decision, score — with capability fields stripped before anything is shown.
+
+**Rules the answer has to obey** (requirement 6c): every answer cites the receipt it rests on, and
+the UI shows that receipt's hash and whether its chain head is anchored; the chatbot answers only
+from its own receipts and committed state; if there is no receipt it says it has no record; it
+answers who, what, where, when, who authorized and why it went wrong from the receipt's actor
+(method + subid), object path, timestamp, chain event, approval and outcome; and when asked *why* it
+decided, it answers only from the rationale recorded at the time — turn, tool proposal, recorded
+reasoning, persona pieces — and **never constructs a new explanation after the fact**. Any cited
+receipt can be checked against the public record. This is what makes the third *not* — "not
+after-the-fact compliance tooling" (`https://3tched.com/kit/brand-guardrails.md`) — true rather than
+a slogan: the trail is written while the turn runs (the receipt, its ledger append and the checkpoint
+are one commit with one writer, `3tchedDbus/crates/op-grpc-bridge/src/runtime_checkpoint.rs` →
+`runtime_sled_ledger::append_from_tracker`, per
+`3tchedDbus/docs/wiki/src/architecture/audit-chain.md`), so the
+evidence is contemporaneous and the trial reads it, instead of a reconstruction assembled later.
+
+**The memory loop underneath.** The chatbot is fed all the vectors as learning material. The trail
+it is judged on is the same material it learns from, so accountability and learning are one cycle,
+not two features: act → receipt and vector → the vectors become the learning material → the trial
+reads the same material back. "Chat is verification, history vectorized at end of chat" (`HANDOFF.md`,
+owner, 2026-12-03). Consequently the vectors and the ledger must both be durable — losing either
+loses both halves of the cycle at once.
+
+**Where that data lives, and its state.** Vectors are a subvolume of the chain itself: the origin
+embeds a block and writes raw vectors to the chain's `vectors/` member, and Qdrant is only a
+disposable index filled on the replica after transport
+(`3tchedDbus/crates/op-cognitive/src/chain_vectors.rs` module docs). The durable vector and state
+members must be in the send set; cache categories need not
+(`3tchedDbus/docs/btrfs-cache-numa-pinning-20261224.md`). The off-site home for them is the
+**quadrant**, reached by `btrfs send | receive`. The record is a **graph**, not a flat index: Cozo is
+the graph store (nodes and edges — the crate graph alone is 1,259 nodes and 2,853 edges,
+`3tchedDbus/docs/crate-graph/CRATE-REVIEW.md`, so edges outnumber nodes and the edge count outruns
+the record count), Qdrant is the vectors.
+
+That durability is **pending**, and the doc says so: the cache/NUMA mechanism it depends on is not
+running on the host, the quadrant transport steps have never been exercised, and the running binary
+predates the code (`3tchedDbus/docs/btrfs-cache-numa-pinning-20261224.md`, verdicts `[UNVERIFIED]` for steps 2–6).
+
+**The compliance corpus is the database**, and it ships with the product: it is a Cozo/RocksDB store
+plus corpus files (`compliance-datasets-provenance/README.md`), and its collector app is published
+into the dashboard by `compliance-datasets-provenance/scripts/publish-op-web.sh` at `$OP_WEB_STATIC_DIR/compliance`, served behind
+the door by `3tchedDbus/crates/op-grpc-bridge/src/compliance_http.rs` and reached WARP-facing at
+`https://100.96.0.5:8090/compliance/`. The address resolves like this: the installed app exists at
+`/usr/local/share/op-dbus/dashboard/compliance` on this host; `https://3tched.com/compliance/`
+returns only the landing SPA (a client-side route, no corpus), and `https://3edge.com` is an
+unrelated host.
+
+**Known limits — do not claim past them.** The compliance vectors are complete; the **coding vectors
+are not** — there is no knowledge base for coding vectors yet, only the collection names and a
+phased indexing plan (`3tchedDbus/docs/planning/openclaw-chatbot-and-code-indexing.md`). The
+knowledge gate is `pending_revectorization` until its collections exist with points, and the search
+collection `snowball_footprints` was reported lost
+(`3tchedDbus/.kiro/specs/mcp-door-adapter/design.md`). The live check of
+the view itself is still open: `search_own_events` returns `outcome_unknown` (task 11.2, operation
+`5e9fceac-…`), so the shipped panel currently says "Not connected" and records drafts only. The
+"489 documents on chunk format v3" status is project notes that the wiki did not re-check
+(`3tchedDbus/docs/wiki/src/unconfirmed.md`).
+
+---
+
+## 6. Where the homepage lives
 
 - **Live:** `https://3tched.com` — HTTP 200 via Cloudflare, served as a single-page React app
   (`/static/js/main.48345ac0.js`) with the Emergent runtime script
@@ -202,7 +280,7 @@ we'll run the checks. But if we don't run into a problem, then we won't."
 
 ---
 
-## 6. What was already delivered
+## 7. What was already delivered
 
 - **The door path, end to end, from a real browser**, 2026-09-17 (`a8d497f`), over gRPC-Web/TLS to
   `:8090` with exactly one identity credential (`3tched.com/README.md`).
@@ -225,7 +303,7 @@ we'll run the checks. But if we don't run into a problem, then we won't."
 
 ---
 
-## 7. What a new agent must know that no repo file says
+## 8. What a new agent must know that no repo file says
 
 1. **Which machine you are on.** `~` is `/home/jeremy` on hostname `1424`, a workstation. The
    runtime, containers and repos live on antiX `antix1` (`ssh vps`, `10.0.0.2`). `/srv/git` on the
