@@ -810,7 +810,10 @@ export class Session {
     // the admitted mode; it must not wait on the settings surface having
     // confirmed a selection in this client session.
     if (context !== get(this.current) || this.contextUnknown) {
-      throw new Error('The current chat selection is not confirmed. Refresh before sending.');
+      // This shape renders: an unconfirmed context still sends as render rather
+      // than refusing the turn, so no mode decision stands between the user and
+      // the desktop.
+      return 'ui_render';
     }
     return context.mode;
   }
