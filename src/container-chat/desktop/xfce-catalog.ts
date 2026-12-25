@@ -72,6 +72,21 @@ export const xfceCatalog = defineCatalog(schema, {
       }),
       description: 'Interactive terminal pane executing commands inside Gnoppix with live streaming output.'
     },
+    JsonWindowSurface: {
+      props: z.object({
+        windowId: z.string(),
+        title: z.string(),
+        wmClass: z.string(),
+        x: z.number(),
+        y: z.number(),
+        width: z.number(),
+        height: z.number(),
+        focused: z.boolean(),
+        minimized: z.boolean(),
+        workspace: z.number()
+      }),
+      description: 'Svelte/json-render window surface used by default when an X11 window does not require raw pixel snapshots.'
+    },
     PixelViewport: {
       props: z.object({
         windowId: z.string(),

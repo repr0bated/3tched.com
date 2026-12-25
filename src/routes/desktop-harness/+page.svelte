@@ -71,11 +71,25 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { JsonUIProvider, Renderer } from '@json-render/svelte';
   import { xfceRegistry } from '../../container-chat/desktop/xfce-registry';
+  import { DesktopLink } from '../../container-chat/app/desktop-link';
 
   // Dev servers and tests mount it; a production build only when flagged.
   const enabled = import.meta.env.DEV || import.meta.env.VITE_DESKTOP_HARNESS === '1';
+  let spec = $state<Spec | null>(fixture);
+  let note = $state('');
+  let live = $state(false);
+
+  onMount(() => {
+    live = new URLSearchParams(location.search).get('live') === '1';
+    if (!live) return;
+    spec = null;
+    const link = DesktopLink.connect();
+    const detach = link.attachSpec((next) => { spec = next; }, (value) => { note = value; });
+    return () => { detach(); link.close(); };
+  });
 </script>
 
 <svelte:head><title>Desktop harness</title></svelte:head>
@@ -83,8 +97,13 @@
 {#if enabled}
   <div class="frame" data-harness="desktop">
     <JsonUIProvider>
-      <Renderer spec={fixture} registry={xfceRegistry} />
+      {#if spec}
+        <Renderer spec={spec} registry={xfceRegistry} />
+      {/if}
     </JsonUIProvider>
+    {#if live && note}
+      <div class="note">{note}</div>
+    {/if}
   </div>
 {:else}
   <p>Desktop harness is off. Build with VITE_DESKTOP_HARNESS=1 to mount the fixture.</p>
@@ -97,5 +116,15 @@
     background: #000;
     overflow: hidden;
     z-index: 0;
+  }
+  .note {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    z-index: 10;
+    padding: 4px 8px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    font: 12px sans-serif;
   }
 </style>
