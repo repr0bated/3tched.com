@@ -16,7 +16,7 @@
 
   let { session, onview, oncomplete }: {
     session: Session;
-    onview: (spec: Spec, mode: ChatMode) => void;
+    onview: (spec: Spec, mode: ChatMode, messageId: string) => void;
     oncomplete: (spec: Spec, mode: ChatMode) => void;
   } = $props();
   const active = $derived(session.active);
@@ -114,10 +114,10 @@
     onFinish({ message, isAbort, isDisconnect, isError }) {
       if (disposed || !turnMode || isAbort || isDisconnect || isError || turnMeta(message.metadata)?.status !== 'complete') return;
       const spec = buildSpecFromParts(message.parts);
-      if (spec) {
+      if (spec?.elements[spec.root]) {
         // The door emits the receipt's patches immediately before finish.
         // Publish before send() clears turnMode, even when Svelte batches both.
-        onview(spec, turnMode);
+        onview(spec, turnMode, message.id);
         oncomplete(spec, turnMode);
       }
     },
@@ -129,10 +129,11 @@
   const meta = $derived(latest?.role === 'assistant' ? turnMeta(latest.metadata) : null);
   const phase = $derived(turnStatus(chat.status, meta, chat.error));
   $effect(() => {
-    if (chat.status !== 'streaming' || latest?.role !== 'assistant') return;
-    const spec = buildSpecFromParts(latest.parts);
+    const message = latest;
+    if (chat.status !== 'streaming' || message?.role !== 'assistant') return;
+    const spec = buildSpecFromParts(message.parts);
     const mode = turnMode;
-    if (spec?.elements[spec.root] && mode) untrack(() => onview(spec, mode));
+    if (spec?.elements[spec.root] && mode) untrack(() => onview(spec, mode, message.id));
   });
 
   async function send() {

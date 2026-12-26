@@ -1,23 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { JsonUIProvider, Renderer, type Spec } from '@json-render/svelte';
+  import { JsonUIProvider, Renderer, type BaseComponentProps, type Spec } from '@json-render/svelte';
   import { getDesktopSession } from '../app/session';
   import { setDesktopActionDispatcher } from '../desktop/action-context';
   import { xfceRegistry } from '../desktop/xfce-registry';
 
-  const current = getDesktopSession();
-  const description = get(current()?.desktopSurface)?.description ?? 'Desktop';
+  let { props: _props }: BaseComponentProps<Record<string, never>> = $props();
+  const session = getDesktopSession()();
+  const surface = session?.desktopSurface;
+  const link = session && get(session.desktopLink);
   let spec = $state<Spec | null>(null);
   let note = $state('Opening the desktop');
 
   setDesktopActionDispatcher((action, params) => {
-    get(current()?.desktopLink)?.sendAction(action, params);
+    if (session && link && get(session.desktopLink) === link) link.sendAction(action, params);
   });
 
   onMount(() => {
-    const session = current();
-    const link = get(session?.desktopLink);
     if (!link) return;
     return link.attachSpec(
       (nextSpec) => {
@@ -29,7 +29,7 @@
   });
 </script>
 
-<section class="frame" aria-label={description}>
+<section class="frame" aria-label={$surface?.description ?? 'Desktop'}>
   {#if spec && spec.root}
     <JsonUIProvider>
       <Renderer {spec} registry={xfceRegistry} />

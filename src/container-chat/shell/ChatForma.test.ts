@@ -62,6 +62,10 @@ it('styles only ordinary AI SDK replies, even when the same session enters and l
     const view = () => screen.getByRole('region', { name: 'Canvas' });
     await send(1);
     expect(view()).toHaveClass('forma-chat');
+    const tools = screen.getByRole('button', { name: 'Gallery & tools' });
+    expect(tools).toHaveAttribute('aria-expanded', 'false');
+    const drawer = document.getElementById(tools.getAttribute('aria-controls')!);
+    expect(drawer).not.toContainElement(view());
     expect(screen.getByRole('heading', { name: 'Recent calls' })).toBeVisible();
     mode = 'ui_render';
     await act(() => session.readContext());

@@ -78,6 +78,9 @@
   //   renderer   `@json-render/svelte` `JsonUIProvider` + `Renderer` here
   import Canvas from '../canvas/Canvas.svelte';
   import ChatPanel from '../app/ChatPanel.svelte';
+  import { onDestroy } from 'svelte';
+  import { createStateStore } from '@json-render/core';
+  import { catalogFromSealed } from '../catalog/sealed-catalog';
   import { galleryFor, setGallery, type Gallery } from '../app/gallery';
   import { comicComponents } from '../canvas/registry';
   import { withComicComponents } from '../catalog/comic-components';
@@ -116,17 +119,25 @@
   // The sealed surface shown in place of the canvas and gallery, if any.
   let surfaceView = $state<'seals' | 'livelog' | 'routing' | null>(null);
   let ownedLink = $state<DesktopLink | null>(null);
-  const showingDesktop = $derived(!!ownedLink);
+  const background = createStateStore({ view: 'Generated UI' });
+  let preferDesktop = $state(false);
+  const stopBackground = background.subscribe(() => {
+    preferDesktop = background.get('/view') === 'Desktop';
+  });
   let toolsOpen = $state(false);
   let showProvisioning = $state(false);
-  let workspace: HTMLDivElement;
   // A streaming turn rebuilds its spec per chunk. Apply the latest spec
   // at most once per animation frame; intermediate patches are superseded
   // before they can trigger layout.
-  let pendingTurn: { next: Spec; mode: ChatMode } | undefined;
+  let pendingTurn: { next: Spec; mode: ChatMode; messageId: string } | undefined;
+  let displayedMessage: string | undefined;
   let turnFrame = 0;
-  function showTurn(next: Spec, mode: ChatMode) {
-    pendingTurn = { next, mode };
+  onDestroy(() => {
+    stopBackground();
+    if (turnFrame) cancelAnimationFrame(turnFrame);
+  });
+  function showTurn(next: Spec, mode: ChatMode, messageId: string) {
+    pendingTurn = { next, mode, messageId };
     if (turnFrame) return;
     turnFrame = requestAnimationFrame(() => {
       turnFrame = 0;
@@ -135,9 +146,11 @@
       if (!turn) return;
       viewMode = turn.mode;
       spec = turn.next;
-      surfaceView = null;
-      toolsOpen = true;
-      workspace.scrollTop = 0;
+      if (turn.messageId !== displayedMessage) {
+        displayedMessage = turn.messageId;
+        background.set('/view', 'Generated UI');
+        toolsOpen = false;
+      }
     });
   }
   setProvisioning(() => $provisioning!);
@@ -154,10 +167,7 @@
     feeds = toStateTree(s.feeds);
     const stopFeeds = s.onFeeds((state) => (feeds = toStateTree(state)));
     const stopDesktop = s.watchDesktop();
-    const stopLink = s.desktopLink.subscribe(value => {
-      ownedLink = value;
-      if (value && !spec) toolsOpen = false;
-    });
+    const stopLink = s.desktopLink.subscribe(value => { ownedLink = value; });
     return () => {
       stopFeeds();
       stopDesktop();
@@ -182,7 +192,12 @@
   }
   setGallery(() => ({
     api: galleryApi!, components: components!, feeds, canPreview,
-    show: (shown) => { viewMode = undefined; spec = shown; }
+    show: (shown) => {
+      viewMode = undefined;
+      spec = shown;
+      background.set('/view', 'Generated UI');
+      toolsOpen = false;
+    }
   }));
   async function saveRendering(next: Spec) {
     const gallery = galleryApi;
@@ -208,6 +223,16 @@
   const chat = $derived(drawer('chat'));
   const nav = $derived(skeleton.slots.find((s): s is Row => s.kind === 'row'));
   const views = $derived(splitSpec(spec, nav ? [nav.id] : []));
+  const hasCanvas = $derived(!!views.canvas && !!components?.length);
+  const showingCanvas = $derived(hasCanvas && (!ownedLink || !preferDesktop));
+  const backgroundSelect = $derived(components?.find(component => component.name === 'Select'));
+  const backgroundRegistry = $derived(backgroundSelect
+    ? defineRegistry(catalogFromSealed([backgroundSelect]), { components: { Select: comicComponents.Select } as never }).registry
+    : null);
+  const backgroundControl: Spec = { root: 'background', elements: {
+    background: { type: 'Select', props: { label: 'Background', name: 'background',
+      options: ['Desktop', 'Generated UI'], value: { $bindState: '/view' } } }
+  } };
   const navSpec = $derived(nav ? (views.slots[nav.id] ?? null) : null);
   const navigationSpec = {
     root: 'container-navigation',
@@ -230,30 +255,39 @@
   });
 </script>
 {#snippet pickerView()}<ModelModePicker {session} ondone={() => (pickerOpen = false)} />{/snippet}
-<div class="page" class:attached={showingDesktop} style:--nav-h="{navSpec ? navHeight : 0}px" style:--top-h="{topHeight}px">
+<div class="page" style:--nav-h="{navSpec ? navHeight : 0}px" style:--top-h="{topHeight}px">
   <div class="header" bind:clientHeight={topHeight}>
     <TopBar bind:open={pickerOpen} children={picker ? pickerView : undefined} />
     <Canvas spec={navigationSpec} {components} label="Identity pages" compact />
   </div>
   <main class="canvas" aria-label="Canvas">
-      {#if showingDesktop}
-        <div class="desktop-frame" data-declared={$desktopDeclared ? 'yes' : 'no'}>
+    {#if ownedLink}
+      {#key ownedLink}
+        <div class="background-frame" hidden={showingCanvas} data-declared={$desktopDeclared ? 'yes' : 'no'}>
           <JsonUIProvider>
             <Renderer {registry} spec={{ root: 'desktop', elements: {
               desktop: { type: 'DesktopFrame', props: {} }
             } }} />
           </JsonUIProvider>
         </div>
-      {/if}
-      {#if session}
-        <button class="tools" type="button" aria-expanded={toolsOpen} aria-controls="workspace-tools"
-          onclick={() => { toolsOpen = !toolsOpen; if (!toolsOpen) showProvisioning = false; }}>
-          {toolsOpen ? 'Hide tools' : 'Gallery & tools'}
-        </button>
-      {/if}
-    <div bind:this={workspace} class="column" id="workspace-tools" hidden={!!session && !toolsOpen}>
-      {#if views.canvas && components && !surfaceView}
+      {/key}
+    {/if}
+    {#if views.canvas && components?.length}
+      <div class="background-frame generated" hidden={!showingCanvas}>
         <Canvas spec={views.canvas} {components} {feeds} {forma} />
+      </div>
+    {/if}
+    {#if session}
+      <button class="tools" type="button" aria-expanded={toolsOpen} aria-controls="workspace-tools"
+        onclick={() => { toolsOpen = !toolsOpen; if (!toolsOpen) showProvisioning = false; }}>
+        {toolsOpen ? 'Hide tools' : 'Gallery & tools'}
+      </button>
+    {/if}
+    <div class="column" id="workspace-tools" hidden={!!session && !toolsOpen}>
+      {#if ownedLink && hasCanvas && backgroundRegistry}
+        <JsonUIProvider store={background}>
+          <Renderer registry={backgroundRegistry} spec={backgroundControl} />
+        </JsonUIProvider>
       {/if}
       {#if $provisioning}
         <button type="button" aria-expanded={showProvisioning}
@@ -384,38 +418,18 @@
     min-height: 100vh;
     background: var(--paper);
   }
-  .canvas {
-    padding: 2rem 1.25rem calc(var(--nav-h) + 4rem);
-  }
-  /* The canvas column: a dotted border shows its extent; the chat floats over it. */
-  .column {
-    position: relative;
-    max-width: 72rem;
-    margin: 0 auto;
-    min-height: 60vh;
-    padding: 1rem;
-    background-image: radial-gradient(var(--pop-red) 1.75px, transparent 1.75px);
-    background-size: 12px 12px;
-  }
-  .attached .header {
+  .header {
     position: sticky;
     top: 0;
     z-index: 7;
     background: var(--paper);
   }
-  .attached .canvas { padding: 0; }
-  .desktop-landing {
-    max-width: 46rem;
-    margin: 1rem auto;
-    border: var(--outline);
-    padding: 1rem;
-    background: var(--paper);
-  }
-  .desktop-frame {
+  .background-frame {
     position: fixed;
     inset: var(--top-h) 0 var(--nav-h);
     z-index: 0;
   }
+  .generated { overflow: auto; padding-bottom: 5rem; }
   .tools {
     position: fixed;
     left: .75rem;
@@ -428,12 +442,12 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .attached .column {
+  .column {
     position: fixed;
     inset: calc(var(--top-h) + .5rem) auto calc(var(--nav-h) + 4rem) .75rem;
     z-index: 1;
     width: min(36rem, calc(100% - 1.5rem));
-    min-height: 0;
+    padding: 1rem;
     box-sizing: border-box;
     overflow: auto;
     border: var(--outline);
