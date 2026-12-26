@@ -125,6 +125,12 @@
     preferDesktop = background.get('/view') === 'Desktop';
   });
   let toolsOpen = $state(false);
+  let toolsVisited = $state(false);
+  function toggleTools() {
+    toolsOpen = !toolsOpen;
+    if (toolsOpen) toolsVisited = true;
+    else showProvisioning = false;
+  }
   let showProvisioning = $state(false);
   // A streaming turn rebuilds its spec per chunk. Apply the latest spec
   // at most once per animation frame; intermediate patches are superseded
@@ -287,101 +293,103 @@
     {/if}
     {#if session}
       <button class="tools" type="button" aria-expanded={toolsOpen} aria-controls="workspace-tools"
-        onclick={() => { toolsOpen = !toolsOpen; if (!toolsOpen) showProvisioning = false; }}>
+        onclick={toggleTools}>
         {toolsOpen ? 'Hide tools' : 'Gallery & tools'}
       </button>
     {/if}
     <div class="column" id="workspace-tools" hidden={!!session && !toolsOpen}>
-      {#if ownedLink && hasCanvas && backgroundRegistry}
-        <JsonUIProvider store={background}>
-          <Renderer registry={backgroundRegistry} spec={backgroundControl} />
-        </JsonUIProvider>
-      {/if}
-      {#if $provisioning}
-        <button type="button" aria-expanded={showProvisioning}
-          onclick={() => (showProvisioning = !showProvisioning)}>
-          {showProvisioning ? 'Hide workspace provisioning' : 'Review workspace provisioning'}
-        </button>
-      {/if}
-      {#if $provisioning && showProvisioning}
-        {#key $provisioning}
-          <JsonUIProvider>
-            <Renderer {registry} spec={{ root: 'provision', elements: {
-              provision: { type: 'DesktopProvisioning', props: $provisioning.props }
-            } }} />
+      {#if !session || toolsVisited}
+        {#if ownedLink && hasCanvas && backgroundRegistry}
+          <JsonUIProvider store={background}>
+            <Renderer registry={backgroundRegistry} spec={backgroundControl} />
           </JsonUIProvider>
-        {/key}
-      {/if}
-      {#if session}
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'service-admin', elements: {
-            'service-admin': { type: 'ServiceAdmin', props: {} }
-          } }} />
-        </JsonUIProvider>
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'native-access', elements: {
-            'native-access': { type: 'NativeAccess', props: {} }
-          } }} />
-        </JsonUIProvider>
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'native-players', elements: {
-            'native-players': { type: 'NativePlayers', props: {} }
-          } }} />
-        </JsonUIProvider>
-      {/if}
-      {#if $sealsSurface || $livelogSurface || $routingSurface}
-        <nav class="gallery-switch" aria-label="View">
-          <button type="button" aria-pressed={!surfaceView} onclick={() => (surfaceView = null)}>Gallery</button>
-          {#if $sealsSurface}
-            <button type="button" aria-pressed={surfaceView === 'seals'} onclick={() => (surfaceView = 'seals')}>Seals</button>
-          {/if}
-          {#if $livelogSurface}
-            <button type="button" aria-pressed={surfaceView === 'livelog'} onclick={() => (surfaceView = 'livelog')}>Live log</button>
-          {/if}
-          {#if $routingSurface}
-            <button type="button" aria-pressed={surfaceView === 'routing'} onclick={() => (surfaceView = 'routing')}>Routing</button>
-          {/if}
-        </nav>
-      {/if}
-      {#if $sealsSurface && surfaceView === 'seals'}
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'seals', elements: {
-            seals: { type: 'SealsPanel', props: {} }
-          } }} />
-        </JsonUIProvider>
-      {:else if $livelogSurface && surfaceView === 'livelog'}
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'livelog', elements: {
-            livelog: { type: 'LiveLogPanel', props: {} }
-          } }} />
-        </JsonUIProvider>
-      {:else if $routingSurface && surfaceView === 'routing'}
-        <JsonUIProvider>
-          <Renderer {registry} spec={{ root: 'routing', elements: {
-            routing: { type: 'RoutingPanel', props: {} }
-          } }} />
-        </JsonUIProvider>
-      {:else if galleryApi}
-        <nav class="gallery-switch" aria-label="Gallery">
-          <button type="button" aria-pressed={galleryView === 'candidates'} onclick={() => (galleryView = 'candidates')}>Candidates</button>
-          <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>
-        </nav>
-        {#if saveStatus?.gallery === galleryApi}
-          <p class="panel" role={saveStatus.error ? 'alert' : 'status'}>{saveStatus.message}</p>
         {/if}
-        {#key galleryApi}
-          {#key `${galleryView}:${galleryRevision}`}
+        {#if $provisioning}
+          <button type="button" aria-expanded={showProvisioning}
+            onclick={() => (showProvisioning = !showProvisioning)}>
+            {showProvisioning ? 'Hide workspace provisioning' : 'Review workspace provisioning'}
+          </button>
+        {/if}
+        {#if $provisioning && showProvisioning}
+          {#key $provisioning}
             <JsonUIProvider>
-              <Renderer {registry} spec={{ root: 'gallery', elements: {
-                gallery: { type: 'GalleryControls', props: { view: galleryView } }
+              <Renderer {registry} spec={{ root: 'provision', elements: {
+                provision: { type: 'DesktopProvisioning', props: $provisioning.props }
               } }} />
             </JsonUIProvider>
           {/key}
-        {/key}
-      {:else if $catalog?.error}
-        <p role="alert">Canvas and gallery unavailable: {$catalog.error}</p>
-      {:else}
-        <p role="status">Loading the sealed catalog for canvas and gallery…</p>
+        {/if}
+        {#if session}
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'service-admin', elements: {
+              'service-admin': { type: 'ServiceAdmin', props: {} }
+            } }} />
+          </JsonUIProvider>
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'native-access', elements: {
+              'native-access': { type: 'NativeAccess', props: {} }
+            } }} />
+          </JsonUIProvider>
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'native-players', elements: {
+              'native-players': { type: 'NativePlayers', props: {} }
+            } }} />
+          </JsonUIProvider>
+        {/if}
+        {#if $sealsSurface || $livelogSurface || $routingSurface}
+          <nav class="gallery-switch" aria-label="View">
+            <button type="button" aria-pressed={!surfaceView} onclick={() => (surfaceView = null)}>Gallery</button>
+            {#if $sealsSurface}
+              <button type="button" aria-pressed={surfaceView === 'seals'} onclick={() => (surfaceView = 'seals')}>Seals</button>
+            {/if}
+            {#if $livelogSurface}
+              <button type="button" aria-pressed={surfaceView === 'livelog'} onclick={() => (surfaceView = 'livelog')}>Live log</button>
+            {/if}
+            {#if $routingSurface}
+              <button type="button" aria-pressed={surfaceView === 'routing'} onclick={() => (surfaceView = 'routing')}>Routing</button>
+            {/if}
+          </nav>
+        {/if}
+        {#if $sealsSurface && surfaceView === 'seals'}
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'seals', elements: {
+              seals: { type: 'SealsPanel', props: {} }
+            } }} />
+          </JsonUIProvider>
+        {:else if $livelogSurface && surfaceView === 'livelog'}
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'livelog', elements: {
+              livelog: { type: 'LiveLogPanel', props: {} }
+            } }} />
+          </JsonUIProvider>
+        {:else if $routingSurface && surfaceView === 'routing'}
+          <JsonUIProvider>
+            <Renderer {registry} spec={{ root: 'routing', elements: {
+              routing: { type: 'RoutingPanel', props: {} }
+            } }} />
+          </JsonUIProvider>
+        {:else if galleryApi}
+          <nav class="gallery-switch" aria-label="Gallery">
+            <button type="button" aria-pressed={galleryView === 'candidates'} onclick={() => (galleryView = 'candidates')}>Candidates</button>
+            <button type="button" aria-pressed={galleryView === 'catalog'} onclick={() => (galleryView = 'catalog')}>Catalog</button>
+          </nav>
+          {#if saveStatus?.gallery === galleryApi}
+            <p class="panel" role={saveStatus.error ? 'alert' : 'status'}>{saveStatus.message}</p>
+          {/if}
+          {#key galleryApi}
+            {#key `${galleryView}:${galleryRevision}`}
+              <JsonUIProvider>
+                <Renderer {registry} spec={{ root: 'gallery', elements: {
+                  gallery: { type: 'GalleryControls', props: { view: galleryView } }
+                } }} />
+              </JsonUIProvider>
+            {/key}
+          {/key}
+        {:else if $catalog?.error}
+          <p role="alert">Canvas and gallery unavailable: {$catalog.error}</p>
+        {:else}
+          <p role="status">Loading the sealed catalog for canvas and gallery…</p>
+        {/if}
       {/if}
     </div>
   </main>
