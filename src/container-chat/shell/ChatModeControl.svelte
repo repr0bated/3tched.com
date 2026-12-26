@@ -9,11 +9,24 @@
   // Admin, or Control plane); the local label is the fallback.
   let { session }: { session: Session } = $props();
   const context = $derived(session.context);
+  const picker = $derived(session.picker);
   const active = $derived(session.active);
   let options = $state.raw<PickerOptions>();
   let note = $state('');
+  let contextError = $state('');
   let disposed = false;
   $effect(() => () => { disposed = true; });
+
+  $effect(() => {
+    const surface = $picker;
+    contextError = '';
+    if (typeof surface === 'string') return;
+    let current = true;
+    void session.readContext().catch((error: unknown) => {
+      if (current) contextError = error instanceof Error ? error.message : 'Chat context unavailable.';
+    });
+    return () => { current = false; };
+  });
 
   // Only the identity's own label can name control_plane; fetch options
   // solely when that mode is admitted. Other modes use local labels and
@@ -54,7 +67,7 @@
       disabled={!!$active || (entry.id === 'project' && !$context?.project)}
       onchange={() => void pickMode(entry.id)} />{entry.label}</label>
   {/each}
-  <span role="status">{$context ? note : 'Reading current chat mode…'}</span>
+  <span role="status">{$context ? note : contextError || (typeof $picker === 'string' ? $picker : 'Reading current chat mode…')}</span>
 </fieldset>
 
 <style>
