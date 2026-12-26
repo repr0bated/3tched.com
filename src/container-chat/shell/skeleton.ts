@@ -16,7 +16,7 @@ export const builtInSkeleton: Skeleton = {
   slots: [
     { id: 'canvas', kind: 'canvas', render: 'chatbot' },
     { id: 'picker', kind: 'drawer', edge: 'top', open: false, height: 0.3, holds: 'model_mode' },
-    { id: 'chat', kind: 'drawer', edge: 'bottom', open: false, height: 0.4, holds: 'chat' },
+    { id: 'chat', kind: 'drawer', edge: 'bottom', open: true, height: 0.4, holds: 'chat' },
     { id: 'nav', kind: 'row', edge: 'bottom', below: 'chat', render: 'chatbot' }
   ]
 };

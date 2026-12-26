@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import { Chat } from '@ai-sdk/svelte';
   import { createStateStore } from '@json-render/core';
   import { buildSpecFromParts, defineRegistry, getTextFromParts, JsonUIProvider, Renderer, type Spec } from '@json-render/svelte';
@@ -14,7 +14,8 @@
   import ChatModeControl from '../shell/ChatModeControl.svelte';
   import { stateFrame, statusLabel, turnMeta, turnStatus } from './render-stream';
 
-  let { session, onview, oncomplete }: {
+  let { session, onview, oncomplete, desktopSettings }: {
+    desktopSettings?: Snippet;
     session: Session;
     onview: (spec: Spec, mode: ChatMode, messageId: string) => void;
     oncomplete: (spec: Spec, mode: ChatMode) => void;
@@ -160,49 +161,57 @@
 </script>
 
 <div class="chat">
-  <ol class="msgs" role="log" aria-live="polite" aria-label="Conversation">
-    {#each chat.messages as m (m.id)}
-      {@const prose = getTextFromParts(m.parts)}
-      <li class={m.role}>
-        {#if m.role === 'user' && m.parts[0]?.type === 'text' && m.parts[1]?.type === 'text'}
-          <div class="bubble">
-            {m.parts[0].text}
-            <details><summary>{m.parts[1].text.split(' (')[0]}</summary><pre>{m.parts[1].text}</pre></details>
-          </div>
-        {:else if prose}
-          <p class="bubble">{prose}</p>
-        {:else if m.parts.some(part => part.type === 'data-spec')}
-          <p class="bubble">View returned on the canvas.</p>
-        {:else if turnMeta(m.metadata)?.status === 'complete'}
-          <p class="bubble" role="alert">No text or usable canvas was returned. For the workspace display, use Open desktop.</p>
-        {/if}
-      </li>
-    {/each}
-  </ol>
-  {#if phase}<p class="display busy" role="status">{statusLabel(phase, meta?.model)}</p>{/if}
-  {#if sendError || chat.error}
-    <p class="err" role="alert">{sendError || chat.error?.message || 'The chat request failed.'}</p>
-  {/if}
-  {#if registry}
-    <fieldset disabled={busy} class="attachment">
-      <JsonUIProvider initialState={{ reference: attachment }} onStateChange={changes => {
-        for (const { path, value } of changes) if (path === '/reference' && typeof value === 'string') attachment = value;
-      }}>
-        <Renderer {registry} spec={referenceControl} />
-      </JsonUIProvider>
-    </fieldset>
-  {/if}
-  <ChatModeControl {session} />
-  {#if controlRegistry}
-    <fieldset disabled={busy || clearing} class="attachment controls" aria-label="Turn settings">
-      <JsonUIProvider store={controls}>
-        {#if $context?.mode === 'ui_render'}<Renderer registry={controlRegistry} spec={memorySpec} />{/if}
-        {#each controlSpecs as spec (spec.root)}<Renderer registry={controlRegistry} {spec} />{/each}
-      </JsonUIProvider>
-      <p class="note" role="status" aria-live="polite">{clearing ? 'Clearing thread memory…' : clearNote ||
-        ($context?.mode === 'ui_render' ? 'Thread memory follows the switch for this turn.' : 'Thread memory on.')}</p>
-    </fieldset>
-  {/if}
+  <div class="history">
+    <ol class="msgs" role="log" aria-live="polite" aria-label="Conversation">
+      {#each chat.messages as m (m.id)}
+        {@const prose = getTextFromParts(m.parts)}
+        <li class={m.role}>
+          {#if m.role === 'user' && m.parts[0]?.type === 'text' && m.parts[1]?.type === 'text'}
+            <div class="bubble">
+              {m.parts[0].text}
+              <details><summary>{m.parts[1].text.split(' (')[0]}</summary><pre>{m.parts[1].text}</pre></details>
+            </div>
+          {:else if prose}
+            <p class="bubble">{prose}</p>
+          {:else if m.parts.some(part => part.type === 'data-spec')}
+            <p class="bubble">View returned on the canvas.</p>
+          {:else if turnMeta(m.metadata)?.status === 'complete'}
+            <p class="bubble" role="alert">No text or usable canvas was returned. For the workspace display, use Open desktop.</p>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+    {#if phase}<p class="display busy" role="status">{statusLabel(phase, meta?.model)}</p>{/if}
+    {#if sendError || chat.error}
+      <p class="err" role="alert">{sendError || chat.error?.message || 'The chat request failed.'}</p>
+    {/if}
+  </div>
+  <details class="settings">
+    <summary>Mode &amp; settings</summary>
+    <div class="settings-body">
+      <ChatModeControl {session} />
+      {#if registry}
+        <fieldset disabled={busy} class="attachment">
+          <JsonUIProvider initialState={{ reference: attachment }} onStateChange={changes => {
+            for (const { path, value } of changes) if (path === '/reference' && typeof value === 'string') attachment = value;
+          }}>
+            <Renderer {registry} spec={referenceControl} />
+          </JsonUIProvider>
+        </fieldset>
+      {/if}
+      {#if controlRegistry}
+        <fieldset disabled={busy || clearing} class="attachment controls" aria-label="Turn settings">
+          <JsonUIProvider store={controls}>
+            {#if $context?.mode === 'ui_render'}<Renderer registry={controlRegistry} spec={memorySpec} />{/if}
+            {#each controlSpecs as spec (spec.root)}<Renderer registry={controlRegistry} {spec} />{/each}
+          </JsonUIProvider>
+          <p class="note" role="status" aria-live="polite">{clearing ? 'Clearing thread memory…' : clearNote ||
+            ($context?.mode === 'ui_render' ? 'Thread memory follows the switch for this turn.' : 'Thread memory on.')}</p>
+        </fieldset>
+      {/if}
+      {@render desktopSettings?.()}
+    </div>
+  </details>
   <form onsubmit={(e) => { e.preventDefault(); send(); }}>
     <textarea bind:value={text} rows="1" aria-label="Message" placeholder="Type your question…"
       onkeydown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}></textarea>
@@ -210,7 +219,11 @@
   </form>
 </div>
 <style>
-  .chat { display: grid; grid-template-rows: 1fr auto auto auto; height: 100%; min-height: 0; }
+  .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
+  .history { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .settings { flex: 0 1 auto; max-height: 65%; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--paper); border-top: 2px solid var(--ink); }
+  .settings > summary { position: sticky; top: 0; z-index: 1; padding: .4rem .7rem; font-size: .9rem; font-weight: 700; background: var(--paper); }
+  .settings-body { display: grid; gap: .55rem; padding: .15rem .65rem .65rem; font-size: .85rem; }
   .msgs { list-style: none; margin: 0; padding: 0.75rem; overflow: auto; display: flex; flex-direction: column; gap: 0.65rem; min-height: 0; }
   .msgs li { display: flex; }
   .msgs li.user { justify-content: flex-end; }
@@ -219,16 +232,16 @@
   .user .bubble { background: var(--pop-yellow); border-radius: 14px 14px 2px 14px; box-shadow: -3px 3px 0 var(--ink); }
   .busy { margin: 0 0.75rem 0.4rem; }
   .err { margin: 0 0.75rem 0.4rem; color: var(--pop-red); font-weight: 700; }
-  .attachment { min-width: 0; border: 0; margin: 0; padding: 0 .5rem; background: var(--paper); font-size: .85rem; }
+  .attachment { min-width: 0; border: 0; margin: 0; padding: 0; background: var(--paper); font-size: .85rem; }
   .attachment :global(select) { width: 100%; min-width: 0; }
-  .controls { display: flex; flex-wrap: wrap; gap: .35rem .9rem; align-items: center; padding: .35rem .5rem; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .35rem .65rem; align-items: center; }
   .controls :global(.btn) { padding: .2rem .6rem; font-size: .85rem; box-shadow: 2px 2px 0 var(--ink); }
-  .note { flex-basis: 100%; margin: 0; min-height: 0; }
+  .note { grid-column: 1 / -1; margin: 0; min-height: 0; }
   .note:empty { display: none; }
   summary { cursor: pointer; font-weight: normal; }
   pre { font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-  form { display: flex; gap: 0.4rem; padding: 0.5rem; background: var(--pop-yellow); border-top: 3px solid var(--ink); }
-  textarea { flex: 1; border: 3px solid var(--ink); font: inherit; font-weight: 700; padding: 0.4rem 0.6rem; resize: none; }
+  form { flex: none; display: flex; gap: 0.4rem; padding: 0.5rem; background: var(--pop-yellow); border-top: 3px solid var(--ink); }
+  textarea { flex: 1; min-width: 0; min-height: 2.5rem; border: 3px solid var(--ink); font: inherit; font-weight: 700; padding: 0.4rem 0.6rem; resize: none; }
   button { border: 3px solid var(--ink); background: var(--pop-red); color: var(--paper); padding: 0 0.9rem; font-size: 1.1rem; box-shadow: 3px 3px 0 var(--ink); cursor: pointer; }
   button:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--ink); }
 </style>

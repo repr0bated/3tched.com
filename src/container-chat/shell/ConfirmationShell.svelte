@@ -59,7 +59,7 @@
 {#if shown.length || notice || error || unavailable}
   <section class="confirmations" aria-label="Confirmations" aria-live="polite">
     {#if unavailable}
-      <p role="alert">Confirmations are unavailable. Nothing is accepted without this panel.</p>
+      <p role="alert">Tool approvals are unavailable in this session.</p>
     {/if}
     {#each shown as p (p.proposal_id)}
       <article class="proposal">
@@ -86,14 +86,15 @@
 
 <style>
   .confirmations {
-    position: fixed;
-    right: .75rem;
-    top: calc(var(--top-h, 0px) + .75rem);
-    z-index: 20;
-    width: min(28rem, calc(100% - 1.5rem));
     display: grid;
-    gap: .75rem;
+    gap: .4rem;
+    max-height: min(30dvh, 18rem);
+    overflow: auto;
+    padding: .3rem .75rem;
+    border-bottom: 1px solid var(--ink);
+    background: var(--paper);
   }
+  .confirmations > p { margin: 0; font-size: .85rem; }
   .proposal {
     border: 3px solid var(--ink);
     background: var(--paper);

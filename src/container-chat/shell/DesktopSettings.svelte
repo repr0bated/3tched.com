@@ -148,14 +148,14 @@
   {#if shown}<p role="status">{shown}</p>{/if}
 </section>
 <style>
-  section { margin-bottom: 1.25rem; }
-  h2 { margin: 0 0 .5rem; }
-  p { margin: .55rem 0; }
+  section { border-top: 1px solid var(--ink); padding-top: .45rem; }
+  h2 { margin: 0; font-size: 1rem; }
+  p { margin: .25rem 0; }
   .note { font-weight: 400; }
-  .row { display: flex; flex-wrap: wrap; gap: .5rem; margin: .4rem 0; }
+  .row { display: flex; flex-wrap: wrap; gap: .35rem; margin: .3rem 0; }
   legend, label, [role='alert'], [role='status'] { font-weight: 700; }
   fieldset { display: flex; flex-wrap: wrap; gap: .5rem 1rem; border: 2px solid var(--ink); min-width: 0; }
   fieldset label { display: flex; align-items: center; min-height: 2rem; }
-  button { min-height: 2rem; padding: .45rem .7rem; border: 2px solid var(--ink); background: var(--pop-yellow); color: var(--ink); font-weight: 700; cursor: pointer; }
+  button { min-height: 2rem; padding: .25rem .55rem; border: 2px solid var(--ink); background: var(--pop-yellow); color: var(--ink); font-weight: 700; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
 </style>

@@ -259,6 +259,14 @@
   <div class="header" bind:clientHeight={topHeight}>
     <TopBar bind:open={pickerOpen} children={picker ? pickerView : undefined} />
     <Canvas spec={navigationSpec} {components} label="Identity pages" compact />
+    {#if session}
+      <!-- Trusted shell, host catalog only: generated specs cannot reach it. -->
+      <JsonUIProvider>
+        <Renderer {registry} spec={{ root: 'confirmations', elements: {
+          confirmations: { type: 'ConfirmationShell', props: {} }
+        } }} />
+      </JsonUIProvider>
+    {/if}
   </div>
   <main class="canvas" aria-label="Canvas">
     {#if ownedLink}
@@ -377,31 +385,18 @@
       {/if}
     </div>
   </main>
-  {#if session}
-    <!-- Trusted shell, host catalog only: generated specs cannot reach it. -->
-    <JsonUIProvider>
-      <Renderer {registry} spec={{ root: 'confirmations', elements: {
-        confirmations: { type: 'ConfirmationShell', props: {} }
-      } }} />
-    </JsonUIProvider>
-  {/if}
   {#if chat}
     <ChatDock bind:size={chatSize} title="Chat" bottom="{navSpec ? navHeight : 0}px" top="{topHeight}px">
       {#if session}
-        <!-- The settings live in the drawer, not on the page: the desktop loads
-             without them, and they only persist what is already true. -->
-        <div class="settings">
-          <JsonUIProvider>
-            <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
-              'desktop-settings': { type: 'DesktopSettings', props: {} }
-            } }} />
-          </JsonUIProvider>
-        </div>
-        <ChatPanel
-          {session}
-          onview={showTurn}
-          oncomplete={saveRendering}
-        />
+        <ChatPanel {session} onview={showTurn} oncomplete={saveRendering}>
+          {#snippet desktopSettings()}
+            <JsonUIProvider>
+              <Renderer {registry} spec={{ root: 'desktop-settings', elements: {
+                'desktop-settings': { type: 'DesktopSettings', props: {} }
+              } }} />
+            </JsonUIProvider>
+          {/snippet}
+        </ChatPanel>
       {:else}
         <p class="placeholder">Not connected yet.</p>
       {/if}
@@ -469,12 +464,6 @@
   .nav-row :global(button) {
     border: 3px solid var(--ink);
     box-shadow: 0 3px 0 var(--paper);
-  }
-  .settings {
-    font-size: .85rem;
-    padding: 0 .5rem;
-    max-height: 40vh;
-    overflow: auto;
   }
   .placeholder {
     margin: 1rem;
